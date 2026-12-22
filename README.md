@@ -13,6 +13,7 @@ No account, no ads, no cost.
 <img src="docs/pt.png" width="190" alt="SpeakStill in Portuguese">
 <img src="docs/es.png" width="190" alt="SpeakStill in Spanish">
 <img src="docs/zh.png" width="190" alt="SpeakStill in Chinese">
+<img src="docs/simple.png" width="190" alt="Simple screen, with large buttons">
 </p>
 
 [Português](#português) · [Español](#español) · [中文](#中文)
@@ -20,6 +21,8 @@ No account, no ads, no cost.
 ## What it does
 
 - Speaks typed text and saved phrases, with the phone's own voice.
+- Suggests saved phrases and past sentences while typing, to save taps.
+- Has an optional simple screen, with a few very large buttons and Yes and No always in view.
 - Groups phrases by tags with colors and icons, all editable.
 - Rings a loud alert to call someone, until somebody stops it.
 - Shows a phrase in full screen, and flips it for the person in front.

@@ -226,7 +226,12 @@ async function say(text, id) {
     speakWithDevice(text, mine, false);
   } finally { clearTimeout(limit); if (request === c) request = null }
 }
-function remember(text) { recent = [text, ...recent.filter(x => x !== text)].slice(0, 20); save('recent', recent); drawRecent(); setPhase(now.phase, now.text) }
+const HISTORY = 100;
+function remember(text) {
+  recent = [text, ...recent.filter(x => x !== text)].slice(0, HISTORY); save('recent', recent);
+  if (!$('tab-history').hidden) drawRecent();
+  setPhase(now.phase, now.text);
+}
 function speakNow(text, id) { text = text.trim(); if (!text) return; say(text, id); remember(text) }
 
 /* ---------- Text field ---------- */
@@ -236,6 +241,35 @@ function fitField() {
   f.style.height = '60px'; f.style.height = Math.min(150, Math.max(60, f.scrollHeight + 4)) + 'px';
   b.hidden = !has && !lastText; b.textContent = has ? '✕' : '↶';
   const n = t(has ? 'clearText' : 'bringText'); b.setAttribute('aria-label', n); b.title = n;
+  drawSuggestions();
+}
+/* Saved phrases and past sentences that match what is being typed. First the ones that begin like it, then the ones that have its words */
+function suggestionsFor(typed, max) {
+  const q = norm(typed); if (!q) return [];
+  const words = q.split(' '), cjk = /[\u3400-\u9fff]/.test(q), seen = new Set([q]), begins = [], has = [];
+  for (const x of [...inOrder(), ...recent.map(text => ({text}))]) {
+    const n = norm(x.text); if (seen.has(n)) continue;
+    if (n.startsWith(q)) begins.push(x);
+    else if (cjk ? n.includes(q) : q.length > 1 && words.every(w => (' ' + n).includes(' ' + w))) has.push(x);
+    else continue;
+    seen.add(n);
+  }
+  return [...begins, ...has].slice(0, max);
+}
+let suggestionsHeld = false;
+function drawSuggestions() {
+  if (suggestionsHeld) return;
+  const big = load('simple', false) || load('size', ''), list = load('suggest', true) ? suggestionsFor($('text').value, big ? 2 : 3) : [];
+  $('suggestions').hidden = !list.length;
+  $('suggestions').replaceChildren(...list.map(x => {
+    const b = button('', () => {
+      /* The row stays for a moment, so the second tap of a double tap does not hit what is below it */
+      suggestionsHeld = true; for (const o of $('suggestions').children) o.disabled = true;
+      setTimeout(() => { suggestionsHeld = false; drawSuggestions() }, 700);
+      speakNow(x.text, x.id); emptyText();
+    }, x.text);
+    b.append(make('span', {textContent: x.text})); return b;
+  }));
 }
 function setText(s) { $('text').value = s; save('draft', s); fitField() }
 function emptyText() { const s = $('text').value; if (s.trim()) { lastText = s; save('lastText', s) } setText('') }
@@ -244,7 +278,7 @@ $('speak').onclick = speakTyped;
 $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); speakTyped() } };
 $('text').oninput = () => { save('draft', $('text').value); fitField() };
 $('clearText').onclick = () => { if ($('text').value) emptyText(); else { setText(lastText); $('text').focus() } };
-$('repeat').onclick = () => { if (recent[0]) speakNow(recent[0]) };
+$('repeat').onclick = $('repeatSimple').onclick = () => { if (recent[0]) speakNow(recent[0]) };
 $('stop').onclick = () => { hush(); stopAlert() };
 const currentText = () => $('text').value.trim() || recent[0] || '';
 
@@ -361,17 +395,39 @@ function askTwice(b, question, fn) {
 }
 
 /* ---------- Drawing phrases ---------- */
+function phraseButton(p) {
+  const b = button('', () => speakNow(p.text, p.id), '', 'phrase'), i = make('span', {textContent: iconOf(p)}); i.setAttribute('aria-hidden', 'true');
+  b.dataset.color = tagOf(p.tag)?.color || ''; b.dataset.says = p.text.trim(); b.append(i, make('span', {textContent: p.text}));
+  if (recordingFits(p)) { const m = make('span', {className: 'mic', textContent: '🎤', title: t('hasRecording')}); m.setAttribute('aria-label', t('hasRecording')); b.append(m) }
+  return b;
+}
+/* Simple screen: Yes and No always in the same place, and the other phrases a few at a time */
+const PER_PAGE = 4;
+let page = 0, turnedPage = 0;
+function drawSimple() {
+  const fixed = [['yes', 'green'], ['no', 'red']].map(([k, color]) => {
+    const text = I18N[lang].phraseSet[k], p = phrases.find(x => x.k === k) || phrases.find(x => norm(x.text) === norm(text));
+    const b = phraseButton(p || {text, tag: ''}); b.dataset.color = color; return [p, b];
+  });
+  const rest = inOrder().filter(p => !fixed.some(([f]) => f === p)), total = Math.max(1, Math.ceil(rest.length / PER_PAGE));
+  if (page >= total) page = 0;
+  $('yesNo').replaceChildren(...fixed.map(([, b]) => b));
+  $('simplePhrases').replaceChildren(...rest.slice(page * PER_PAGE, (page + 1) * PER_PAGE).map(phraseButton));
+  $('more').textContent = t('more', {n: page + 1, total}); $('more').disabled = total < 2;
+}
+$('more').onclick = () => {
+  if (Date.now() - turnedPage < 500) return; /* a double tap by tremor does not skip a page */
+  turnedPage = Date.now(); page++; drawSimple(); setPhase(now.phase, now.text);
+};
 function drawPhrases() {
   if (filter && !(tagOf(filter) && phrases.some(p => p.tag === filter))) filter = '';
   $('filters').replaceChildren(...[['', t('all')], ...tags.filter(x => phrases.some(p => p.tag === x.id)).map(x => [x.id, tagLabel(x)])].map(([id, n]) => {
     const b = button(n, () => { filter = id; save('filter', id); drawPhrases() }); b.setAttribute('aria-pressed', filter === id); return b;
   }));
-  $('phrases').replaceChildren(...inOrder().filter(p => !filter || p.tag === filter).map(p => {
-    const b = button('', () => speakNow(p.text, p.id), '', 'phrase'), i = make('span', {textContent: iconOf(p)}); i.setAttribute('aria-hidden', 'true');
-    b.dataset.color = tagOf(p.tag)?.color || ''; b.dataset.says = p.text.trim(); b.append(i, make('span', {textContent: p.text}));
-    if (recordingFits(p)) { const m = make('span', {className: 'mic', textContent: '🎤', title: t('hasRecording')}); m.setAttribute('aria-label', t('hasRecording')); b.append(m) }
-    return b;
-  }));
+  $('phrases').replaceChildren(...inOrder().filter(p => !filter || p.tag === filter).map(phraseButton));
+  const simple = load('simple', false);
+  $('filters').parentElement.hidden = $('phrases').hidden = simple; $('simpleView').hidden = !simple; $('top').classList.toggle('simple', simple);
+  if (simple) drawSimple();
   setPhase(now.phase, now.text); fitFilters();
 }
 /* Three columns when they fit; otherwise each tag takes the width it needs */
@@ -390,7 +446,7 @@ function drawRecent() {
 }
 $('clearHistory').onclick = () => {
   const before = recent; recent = []; save('recent', recent); drawRecent();
-  offerUndo(t('undoHistory'), () => { recent = [...new Set([...recent, ...before])].slice(0, 20); save('recent', recent); drawRecent() });
+  offerUndo(t('undoHistory'), () => { recent = [...new Set([...recent, ...before])].slice(0, HISTORY); save('recent', recent); drawRecent() });
 };
 
 /* ---------- Editing tags ---------- */
@@ -512,7 +568,7 @@ function openTab(n) {
   for (const x of ['phrases', 'history', 'settings']) $('tab-' + x).hidden = x !== n;
   for (const b of all('nav button')) b.dataset.tab === n ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   if (n !== 'phrases' && !$('editor').hidden) setEditing(false);
-  if (n === 'phrases') drawPhrases(); if (n === 'history') drawRecent();
+  if (n === 'phrases') { page = 0; drawPhrases() } if (n === 'history') drawRecent();
   fitTop(); fitField(); notify(''); scrollTo(0, 0);
 }
 let afterUnlock = null, holdTimer = 0;
@@ -609,7 +665,7 @@ $('rate').oninput = drawRate; $('rate').onchange = () => save('rate', $('rate').
 for (const id of ['size', 'theme']) $(id).onchange = () => {
   const v = $(id).value, d = document.documentElement.dataset; save(id, v); v ? d[id] = v : delete d[id]; fitField();
 };
-$('lock').onchange = () => save('lock', $('lock').checked);
+for (const id of ['simple', 'suggest', 'lock']) $(id).onchange = () => save(id, $(id).checked);
 $('lang').replaceChildren(...Object.entries(I18N).map(([c, l]) => new Option(l.name, c)));
 $('lang').onchange = () => setLang($('lang').value);
 
@@ -683,7 +739,7 @@ function renderAll() {
   drawPhrases(); drawRecent(); fitField();
 }
 for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme', ''], ['model', 'eleven_flash_v2_5']]) $(id).value = load(id, d);
-$('paid').checked = load('paid', false); $('lock').checked = load('lock', false);
+$('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true);
 $('text').value = load('draft', '');
 renderAll(); openTab('phrases');
 tidy().catch(() => {});
