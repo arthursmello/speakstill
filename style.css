@@ -83,7 +83,7 @@ details[open]>summary::before{content:'▾'}
 #edit{border-style:dashed;border-color:var(--mut);color:var(--mut)}
 .filters button[aria-pressed="true"]{background:var(--ac);border-color:var(--ac);color:var(--on)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(8rem,1fr));gap:9px}
-.phrase{hyphens:auto;hyphenate-limit-chars:10 4 4;overflow-wrap:break-word;min-height:78px;text-align:left;display:flex;align-items:center;gap:9px;border-left-width:8px;font-size:1.05rem}
+.phrase{hyphens:auto;hyphenate-limit-chars:7 3 3;overflow-wrap:break-word;min-height:78px;text-align:left;display:flex;align-items:center;gap:9px;border-left-width:8px;font-size:1.05rem}
 .phrase span:first-child{font-size:1.45rem;flex:none}
 [data-color="red"]{border-color:var(--red);background:var(--red-f)}
 [data-color="green"]{border-color:var(--green);background:var(--green-f)}
@@ -102,6 +102,8 @@ details[open]>summary::before{content:'▾'}
 .giant .phrase span:first-child{font-size:2.1rem}
 .giant .phrase .mic{margin:0;position:absolute;top:6px;right:8px}
 .giant .phrase{position:relative}
+:root[data-size="large"] .giant .phrase{font-size:1.2rem}
+:root[data-size="xlarge"] .giant .phrase{font-size:1.1rem}
 #simpleView .pair{gap:12px}
 #simpleView .pair button{min-height:68px;font-size:1.1rem}
 
