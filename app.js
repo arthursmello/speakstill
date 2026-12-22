@@ -1,0 +1,691 @@
+/* SpeakStill: free text-to-speech app for people who cannot speak.
+   Copyright (C) 2026 Arthur Mello. License: GPL-3.0 (see LICENSE). */
+'use strict';
+const $ = id => document.getElementById(id);
+const all = q => document.querySelectorAll(q);
+
+/* ---------- Small helpers ---------- */
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem('ss_' + k)) ?? d } catch (e) { return d } };
+const save = (k, v) => { try { localStorage.setItem('ss_' + k, JSON.stringify(v)) } catch (e) { notify(t('noSave')) } };
+const newId = () => self.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
+/* Compares texts ignoring case, accents and punctuation. Emoji-only texts are compared as they are. */
+const norm = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || s.trim();
+const notify = s => { $('notice').textContent = $('noticeBig').textContent = s };
+function make(tag, props = {}, ...children) { const e = Object.assign(document.createElement(tag), props); e.append(...children); return e }
+function button(label, action, name, className = '') {
+  const b = make('button', {type: 'button', textContent: label, onclick: action, className});
+  if (name) { b.setAttribute('aria-label', name); b.title = name }
+  return b;
+}
+
+/* ---------- Language ---------- */
+function deviceLang() {
+  for (const l of navigator.languages || [navigator.language || 'en']) { const c = l.slice(0, 2).toLowerCase(); if (I18N[c]) return c }
+  return 'en';
+}
+let lang = I18N[load('lang', '')] ? load('lang', '') : deviceLang();
+const t = (k, v = {}) => (I18N[lang][k] ?? I18N.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? '');
+const speechLang = () => (navigator.languages || []).find(l => l.length > 2 && l.toLowerCase().startsWith(lang)) || I18N[lang].speech;
+function translatePage() {
+  document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : lang;
+  for (const e of all('[data-t]')) e.textContent = t(e.dataset.t);
+  for (const e of all('[data-ta]')) e.setAttribute('aria-label', t(e.dataset.ta));
+  for (const e of all('[data-tp]')) e.placeholder = t(e.dataset.tp);
+}
+
+/* ---------- Phrases and tags. Every phrase has an id that never changes ---------- */
+const COLORS = Object.keys(I18N.en.colorNames);
+const hint = s => HINTS.find(h => h[0].test(norm(s)));
+const DEFAULT_TAGS = [['urgent', '🚨', 'red'], ['answers', '💬', 'green'], ['needs', '💧', 'blue'], ['talk', '❤️', 'purple']];
+const DEFAULT_PHRASES = {urgent: ['help', 'pain', 'breath'], answers: ['yes', 'no', 'wait', 'thanks', 'please'], needs: ['bathroom', 'thirsty', 'position', 'cold', 'hot', 'rest'], talk: ['love']};
+let tags = load('tags', null);
+if (!Array.isArray(tags)) tags = DEFAULT_TAGS.map(([id, emoji, color]) => ({id, emoji, color, name: I18N[lang].tagSet[id], k: id}));
+let phrases = load('phrases', null);
+if (!Array.isArray(phrases)) phrases = Object.entries(DEFAULT_PHRASES).flatMap(([tag, ks]) => ks.map(k => ({id: newId(), text: I18N[lang].phraseSet[k], tag, k})));
+save('tags', tags); save('phrases', phrases);
+let trashed = load('trashed', []), recent = load('recent', []), filter = load('filter', '');
+const tagOf = id => tags.find(x => x.id === id);
+const tagLabel = x => (x.emoji + ' ' + x.name).trim();
+const guessTag = s => tagOf(hint(s)?.[2] || 'talk')?.id || '';
+const createPhrase = (text, tag) => ({id: newId(), text, tag: tag ?? guessTag(text)});
+const iconOf = p => hint(p.text)?.[1] || tagOf(p.tag)?.emoji || '💬';
+/* Order on screen: tags in the chosen order and, inside each one, its phrases */
+const inOrder = () => [...tags.flatMap(x => phrases.filter(p => p.tag === x.id)), ...phrases.filter(p => !tagOf(p.tag))];
+
+function setLang(next) {
+  const old = I18N[lang]; lang = next; save('lang', next);
+  /* Starter phrases and tags that were never edited follow the language; anything personal stays as it is */
+  for (const p of phrases) if (p.k && p.text === old.phraseSet[p.k] && !recordings.has(p.id)) p.text = I18N[lang].phraseSet[p.k];
+  for (const x of tags) if (x.k && x.name === old.tagSet[x.k]) x.name = I18N[lang].tagSet[x.k];
+  save('phrases', phrases); save('tags', tags);
+  hush(); renderAll();
+}
+
+/* ---------- Audio database ---------- */
+const done = r => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error) });
+const database = new Promise((ok, bad) => {
+  setTimeout(() => bad(new Error('database timeout')), 4000); /* speech must never wait forever */
+  try {
+    const r = indexedDB.open('speakstill', 1);
+    r.onupgradeneeded = () => {
+      const missing = n => !r.result.objectStoreNames.contains(n);
+      for (const n of ['recordings', 'cache']) if (missing(n)) r.result.createObjectStore(n);
+      if (missing('usage')) r.result.createObjectStore('usage').createIndex('time', 'time');
+    };
+    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result) };
+    r.onerror = () => bad(r.error);
+  } catch (e) { bad(e) }
+});
+database.catch(() => {});
+async function db(stores, mode, fn) {
+  const tx = (await database).transaction(stores, mode);
+  const end = new Promise((ok, bad) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => bad(tx.error || new Error('database')) });
+  end.catch(() => {});
+  const v = await fn(...[].concat(stores).map(s => tx.objectStore(s))); await end; return v;
+}
+let recordings = new Map(); /* phrase id -> text that the recording says */
+async function readRecordings() {
+  recordings = await db('recordings', 'readonly', store => new Promise((ok, bad) => {
+    const m = new Map(), c = store.openCursor();
+    c.onerror = () => bad(c.error);
+    c.onsuccess = () => { const x = c.result; if (!x) return ok(m); m.set(x.key, x.value.text); x.continue() };
+  }));
+}
+const putRecording = (id, text, blob) => db('recordings', 'readwrite', s => done(s.put({text, blob, time: Date.now()}, id)));
+const getRecording = id => db('recordings', 'readonly', s => done(s.get(id)));
+const removeRecording = id => db('recordings', 'readwrite', s => done(s.delete(id)));
+/* A recording is used only while it still says what is written in the phrase */
+const recordingFits = p => recordings.has(p.id) && norm(recordings.get(p.id)) === norm(p.text);
+const phraseWithRecording = (text, id) => phrases.find(p => p.id === id && norm(p.text) === norm(text) && recordingFits(p)) || phrases.find(p => norm(p.text) === norm(text) && recordingFits(p));
+const getCached = k => db(['cache', 'usage'], 'readwrite', async (c, u) => { const b = await done(c.get(k)); if (b) u.put({time: Date.now()}, k); return b }).catch(() => undefined);
+async function putCached(k, blob) {
+  await db(['cache', 'usage'], 'readwrite', (c, u) => { c.put(blob, k); u.put({time: Date.now()}, k) });
+  /* Cleaning looks only at dates, without opening the audio */
+  await db(['cache', 'usage'], 'readwrite', async (c, u) => {
+    const n = await done(u.count()); if (n <= 400) return;
+    for (const old of await done(u.index('time').getAllKeys(null, n - 300))) { c.delete(old); u.delete(old) }
+  });
+}
+async function tidy() {
+  await readRecordings();
+  const limit = Date.now() - 30 * 864e5;
+  for (const x of trashed.filter(x => x.when < limit)) await removeRecording(x.id);
+  trashed = trashed.filter(x => x.when >= limit); save('trashed', trashed);
+  /* A recording without its phrase: recreate the phrase instead of losing the recording */
+  for (const [id, text] of recordings) if (!phrases.some(p => p.id === id) && !trashed.some(x => x.id === id)) { phrases.push({...createPhrase(text), id}); save('phrases', phrases) }
+  drawPhrases(); if (!$('editor').hidden) drawList();
+}
+
+/* ---------- Speaking ---------- */
+const API = 'https://api.elevenlabs.io', canSpeak = 'speechSynthesis' in window, player = new Audio();
+const SILENCE = 'data:audio/wav;base64,' + btoa('RIFF\x44\x03\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x40\x1f\0\0\x01\0\x08\0data\x20\x03\0\0' + '\x80'.repeat(800));
+let turn = 0, request = null, currentUrl = '', unlocked = false, utterances = [], now = {phase: '', text: '', since: 0};
+const modelNow = () => load('model', 'eleven_flash_v2_5');
+const cacheKey = text => [load('extVoice', ''), modelNow(), lang, text].join('|');
+const externalReady = () => load('source', 'device') === 'eleven' && load('apiKey', '') && load('extVoice', '');
+
+function setPhase(phase, text = '') {
+  now = {phase, text, since: Date.now()};
+  $('speak').textContent = t(phase === 'loading' ? 'generating' : phase === 'speaking' ? 'speaking' : 'speak');
+  $('speak').classList.toggle('loading', phase === 'loading');
+  for (const b of all('[data-says]')) {
+    const me = !!phase && b.dataset.says === text;
+    b.classList.toggle('loading', me && phase === 'loading'); b.classList.toggle('speaking', me && phase === 'speaking');
+  }
+}
+async function callApi(path, options = {}) {
+  let r;
+  try { r = await fetch(API + path, {...options, headers: {'xi-api-key': load('apiKey', ''), ...(options.headers || {})}}) }
+  catch (e) { if (e.name === 'AbortError') throw e; throw new Error(t('offline')) }
+  if (r.ok) return r;
+  let d = {}; try { d = (await r.json()).detail || {} } catch (e) {}
+  const code = String(d.status || d.code || ''), msg = typeof d.message === 'string' ? d.message : '';
+  if (code.includes('quota')) throw new Error(t('noCredits'));
+  if (r.status === 401) throw new Error(t('refused'));
+  if (r.status === 429) throw new Error(t('busy'));
+  if (r.status === 402) throw Object.assign(new Error(t('needsPlan')), {paidVoice: /library/i.test(msg)});
+  throw Object.assign(new Error(t('apiError', {n: r.status, x: msg})), {badModel: /model/i.test(code + msg) && [400, 404, 422].includes(r.status)});
+}
+async function generate(text, signal) {
+  const voice = load('extVoice', ''), model = modelNow(), key = cacheKey(text);
+  try {
+    const r = await callApi('/v1/text-to-speech/' + encodeURIComponent(voice) + '?output_format=mp3_44100_64',
+      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, model_id: model, language_code: lang}), signal});
+    const blob = await r.blob(); putCached(key, blob).catch(() => {}); return blob;
+  } catch (e) {
+    if (e.badModel && model !== 'eleven_flash_v2_5') { save('model', 'eleven_flash_v2_5'); $('model').value = 'eleven_flash_v2_5'; return generate(text, signal) }
+    if (e.paidVoice) { save('extVoices', load('extVoices', []).filter(v => v.id !== voice)); drawExternalVoices(); e.message = t('paidVoice') }
+    throw e;
+  }
+}
+async function play(blob, text, mine) {
+  if (currentUrl) URL.revokeObjectURL(currentUrl);
+  player.src = currentUrl = URL.createObjectURL(blob);
+  player.playbackRate = Number($('rate').value);
+  player.onended = () => { if (mine === turn) setPhase('') };
+  await player.play(); unlocked = true; if (mine === turn) setPhase('speaking', text);
+}
+/* iPhone allows sound only if it starts inside the tap */
+function unlockAudio() { if (unlocked) return; player.src = SILENCE; player.play().then(() => { unlocked = true }).catch(() => {}) }
+function hush() {
+  turn++; if (request) { request.abort(); request = null }
+  player.onended = null; player.pause(); utterances = [];
+  if (canSpeak) speechSynthesis.cancel();
+  setPhase('');
+}
+/* Long texts freeze the Chrome voice, so they are spoken in pieces */
+function pieces(text) {
+  const out = []; let cur = '';
+  const units = (text.match(/[^.!?;。！？；\n]+[.!?;。！？；\n]*|[.!?;。！？；\n]+/g) || [text])
+    .flatMap(s => s.length > 180 ? s.split(/(?<=[, ，、])/) : [s]).flatMap(s => s.length > 180 ? s.match(/[\s\S]{1,180}/g) : [s]);
+  for (const u of units) { if ((cur + u).length > 180 && cur.trim()) { out.push(cur); cur = '' } cur += u }
+  if (cur.trim()) out.push(cur); return out;
+}
+function deviceVoices() {
+  const re = lang === 'zh' ? /^(zh|cmn)\b/i : new RegExp('^' + lang + '\\b', 'i'), code = v => v.lang.replace(/_/g, '-');
+  const best = speechLang().toLowerCase();
+  return speechSynthesis.getVoices().filter(v => re.test(code(v))).sort((a, b) => (code(b).toLowerCase() === best) - (code(a).toLowerCase() === best));
+}
+function speakWithDevice(text, mine, wasBusy) {
+  if (!canSpeak) { notify(t('noSpeech')); setPhase(''); return }
+  const voice = speechSynthesis.getVoices().find(v => v.voiceURI === $('deviceVoice').value);
+  const start = () => {
+    if (mine !== turn) return;
+    utterances = pieces(text).map((p, i, list) => {
+      const u = new SpeechSynthesisUtterance(p);
+      if (voice) u.voice = voice; u.lang = voice ? voice.lang : speechLang(); u.rate = Number($('rate').value);
+      if (i === list.length - 1) u.onend = () => { if (mine === turn) setPhase('') };
+      u.onerror = e => { if (mine !== turn || ['canceled', 'interrupted'].includes(e.error)) return; setPhase(''); notify(t('voiceFailed')) };
+      return u;
+    });
+    setPhase('speaking', text); utterances.forEach(u => speechSynthesis.speak(u));
+  };
+  wasBusy ? setTimeout(start, 90) : start(); /* Android swallows the beginning right after a cancel */
+}
+/* Order: real recording, audio already created, ElevenLabs, phone voice */
+async function say(text, id) {
+  /* Repeated taps (tremor, hurry) neither restart nor spend credits again */
+  if (now.text === text && (now.phase === 'loading' || now.phase === 'speaking' && Date.now() - now.since < 700)) return;
+  const wasBusy = canSpeak && (speechSynthesis.speaking || speechSynthesis.pending);
+  hush(); notify(''); const mine = turn, external = externalReady(), rec = phraseWithRecording(text, id);
+  if (!external && !rec) return speakWithDevice(text, mine, wasBusy);
+  unlockAudio(); setPhase('loading', text);
+  for (const find of [rec && (() => getRecording(rec.id).then(r => r?.blob)), external && (() => getCached(cacheKey(text)))]) {
+    if (!find) continue;
+    const blob = await find().catch(() => null); if (mine !== turn) return;
+    if (blob) try { await play(blob, text, mine); return } catch (e) { if (mine !== turn) return }
+  }
+  if (!external) return speakWithDevice(text, mine, wasBusy);
+  const c = request = new AbortController(), limit = setTimeout(() => c.abort(), 6000);
+  try {
+    const blob = await generate(text, c.signal); if (mine !== turn) return;
+    await play(blob, text, mine);
+  } catch (e) {
+    if (mine !== turn) return;
+    notify(t('usedDevice', {x: e.name === 'AbortError' ? t('slow') : e.name === 'NotAllowedError' ? t('blocked') : e.message}));
+    speakWithDevice(text, mine, false);
+  } finally { clearTimeout(limit); if (request === c) request = null }
+}
+function remember(text) { recent = [text, ...recent.filter(x => x !== text)].slice(0, 20); save('recent', recent); drawRecent(); setPhase(now.phase, now.text) }
+function speakNow(text, id) { text = text.trim(); if (!text) return; say(text, id); remember(text) }
+
+/* ---------- Text field ---------- */
+let lastText = load('lastText', '');
+function fitField() {
+  const f = $('text'), b = $('clearText'), has = !!f.value;
+  f.style.height = '60px'; f.style.height = Math.min(150, Math.max(60, f.scrollHeight + 4)) + 'px';
+  b.hidden = !has && !lastText; b.textContent = has ? '✕' : '↶';
+  const n = t(has ? 'clearText' : 'bringText'); b.setAttribute('aria-label', n); b.title = n;
+}
+function setText(s) { $('text').value = s; save('draft', s); fitField() }
+function emptyText() { const s = $('text').value; if (s.trim()) { lastText = s; save('lastText', s) } setText('') }
+function speakTyped() { const s = $('text').value; if (!s.trim()) return; speakNow(s); emptyText() }
+$('speak').onclick = speakTyped;
+$('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); speakTyped() } };
+$('text').oninput = () => { save('draft', $('text').value); fitField() };
+$('clearText').onclick = () => { if ($('text').value) emptyText(); else { setText(lastText); $('text').focus() } };
+$('repeat').onclick = () => { if (recent[0]) speakNow(recent[0]) };
+$('stop').onclick = () => { hush(); stopAlert() };
+const currentText = () => $('text').value.trim() || recent[0] || '';
+
+/* ---------- Call button: rings until someone taps stop ---------- */
+/* The sound is built as a file and played in a loop, so on Android it follows the media volume */
+function alertSound() {
+  const rate = 22050, n = Math.round(rate * 2.1), d = new DataView(new ArrayBuffer(44 + n * 2));
+  const str = (p, s) => { for (let i = 0; i < s.length; i++) d.setUint8(p + i, s.charCodeAt(i)) };
+  str(0, 'RIFF'); d.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt '); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+  d.setUint32(24, rate, true); d.setUint32(28, rate * 2, true); d.setUint16(32, 2, true); d.setUint16(34, 16, true); str(36, 'data'); d.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const s = i / rate, k = Math.floor(s / .3), x = s - k * .3; let v = 0;
+    if (k < 6 && x < .26) v = Math.sign(Math.sin(2 * Math.PI * (k % 2 ? 1000 : 1500) * x)) * Math.min(1, x / .008, (.26 - x) / .008);
+    d.setInt16(44 + i * 2, Math.round(v * 32000), true);
+  }
+  return new Blob([d], {type: 'audio/wav'});
+}
+const siren = new Audio(); siren.loop = true;
+let ringing = null;
+const drawCall = () => { $('call').classList.toggle('on', !!ringing); $('call').textContent = t(ringing ? 'stopCall' : 'call') };
+const mediaKeys = fn => { if ('mediaSession' in navigator) for (const a of ['pause', 'stop']) try { navigator.mediaSession.setActionHandler(a, fn) } catch (e) {} };
+async function keepScreenOn() { try { if (ringing && !document.hidden) ringing.screen = await navigator.wakeLock.request('screen') } catch (e) {} }
+function stopAlert() {
+  if (!ringing) return;
+  const {timer, screen} = ringing; ringing = null; clearInterval(timer); siren.pause();
+  screen?.release?.().catch(() => {}); navigator.vibrate?.(0); mediaKeys(null); drawCall();
+}
+$('call').onclick = async () => {
+  if (ringing) { if (Date.now() - ringing.since > 1000) stopAlert(); return } /* a double tap by tremor does not turn it off */
+  hush(); notify('');
+  if (!siren.src) siren.src = URL.createObjectURL(alertSound());
+  siren.volume = 1; siren.currentTime = 0;
+  const buzz = () => navigator.vibrate?.([600, 200, 600, 200, 600]);
+  /* If a phone call or another app silences it, it comes back */
+  ringing = {since: Date.now(), screen: null, timer: setInterval(() => { buzz(); if (siren.paused) siren.play().catch(() => {}) }, 2500)};
+  drawCall(); mediaKeys(stopAlert); buzz(); keepScreenOn();
+  try { await siren.play() } catch (e) { if (ringing && e.name !== 'AbortError') notify(t('callBlocked')) }
+};
+document.addEventListener('visibilitychange', keepScreenOn);
+
+/* ---------- Full screen ---------- */
+function showBig(text) {
+  text = text.trim(); if (!text) { notify(t('typeFirst')); return }
+  $('stage').replaceChildren(make('div', {textContent: text})); $('stage').classList.remove('flipped');
+  if (!$('big').open) $('big').showModal(); fitBig();
+}
+function fitBig() {
+  const s = $('stage'), d = s.firstChild; if (!d) return;
+  s.classList.remove('break'); let a = 24, b = 220;
+  const fits = m => { s.style.fontSize = m + 'px'; return d.scrollHeight <= s.clientHeight && d.scrollWidth <= d.clientWidth };
+  while (b - a > 2) { const m = (a + b) >> 1; fits(m) ? a = m : b = m }
+  if (!fits(a)) s.classList.add('break');
+}
+addEventListener('resize', () => { if ($('big').open) fitBig() });
+$('show').onclick = () => showBig(currentText());
+$('flip').onclick = () => $('stage').classList.toggle('flipped');
+$('speakBig').onclick = () => speakNow($('stage').textContent);
+$('closeBig').onclick = () => $('big').close();
+
+/* ---------- Send audio. The file is prepared first because Android only shares right after a tap ---------- */
+let sendFile = null, sendText = '', sendTurn = 0;
+async function findAudio(text) {
+  const p = phraseWithRecording(text), rec = p && await getRecording(p.id); if (rec) return rec.blob;
+  if (!externalReady()) throw new Error(t('noDeviceFile'));
+  const saved = await getCached(cacheKey(text)); if (saved) return saved;
+  const c = new AbortController(), limit = setTimeout(() => c.abort(), 20000);
+  try { return await generate(text, c.signal) }
+  catch (e) { throw e.name === 'AbortError' ? new Error(t('slow')) : e }
+  finally { clearTimeout(limit) }
+}
+function asFile(blob, text) {
+  const types = {'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/opus': 'opus', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm'};
+  const mime = (blob.type || '').split(';')[0], named = /\.(\w{2,4})$/.exec(blob.name || '');
+  const ext = types[mime] || (named ? named[1].toLowerCase() : 'mp3');
+  const base = norm(text).replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'audio';
+  return new File([blob], base + '.' + ext, {type: mime || (/^o/.test(ext) ? 'audio/ogg' : 'audio/mpeg')});
+}
+async function openSend(text) {
+  text = text.trim(); if (!text) { notify(t('typeFirst')); return }
+  const mine = ++sendTurn; sendFile = null; sendText = text;
+  $('sendPhrase').textContent = '“' + text + '”'; $('sendStatus').textContent = t('preparingAudio');
+  $('share').hidden = $('download').hidden = true;
+  if (!$('sendDialog').open) $('sendDialog').showModal();
+  try {
+    const f = asFile(await findAudio(text), text); if (mine !== sendTurn) return;
+    sendFile = f; let can = false; try { can = !!navigator.canShare?.({files: [f]}) } catch (e) {}
+    $('share').hidden = !can; $('download').hidden = false;
+    $('sendStatus').textContent = t(can ? 'readyShare' : 'noShare');
+  } catch (e) { if (mine === sendTurn) $('sendStatus').textContent = e.message }
+}
+function sent() { remember(sendText); if ($('text').value.trim() === sendText) emptyText() }
+function downloadFile(f) {
+  const u = URL.createObjectURL(f), a = make('a', {href: u, download: f.name});
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
+}
+$('send').onclick = () => openSend(currentText());
+$('closeSend').onclick = () => $('sendDialog').close();
+$('sendDialog').onclose = () => { sendTurn++ };
+$('share').onclick = async () => {
+  try { await navigator.share({files: [sendFile]}); sent(); $('sendDialog').close() }
+  catch (e) { if (e.name !== 'AbortError') $('sendStatus').textContent = t('shareFailed') }
+};
+$('download').onclick = () => { downloadFile(sendFile); sent(); $('sendStatus').textContent = t('downloaded', {x: sendFile.name}) };
+
+/* ---------- Undo and confirm ---------- */
+let undoAction = null, undoTimer = 0;
+function hideUndo() { undoAction = null; $('undo').hidden = true }
+function offerUndo(label, fn) { undoAction = fn; clearTimeout(undoTimer); undoTimer = setTimeout(hideUndo, 45000); $('undo').textContent = '↩ ' + label; $('undo').hidden = false }
+$('undo').onclick = async () => { const f = undoAction; hideUndo(); if (f) await f() };
+function askTwice(b, question, fn) {
+  const reset = () => { if (b.dataset.before) { b.textContent = b.dataset.before; delete b.dataset.before; b.classList.remove('confirm') } };
+  if (b.dataset.before) { reset(); fn(); return }
+  b.dataset.before = b.textContent; b.textContent = question; b.classList.add('confirm'); setTimeout(reset, 5000);
+}
+
+/* ---------- Drawing phrases ---------- */
+function drawPhrases() {
+  if (filter && !(tagOf(filter) && phrases.some(p => p.tag === filter))) filter = '';
+  $('filters').replaceChildren(...[['', t('all')], ...tags.filter(x => phrases.some(p => p.tag === x.id)).map(x => [x.id, tagLabel(x)])].map(([id, n]) => {
+    const b = button(n, () => { filter = id; save('filter', id); drawPhrases() }); b.setAttribute('aria-pressed', filter === id); return b;
+  }));
+  $('phrases').replaceChildren(...inOrder().filter(p => !filter || p.tag === filter).map(p => {
+    const b = button('', () => speakNow(p.text, p.id), '', 'phrase'), i = make('span', {textContent: iconOf(p)}); i.setAttribute('aria-hidden', 'true');
+    b.dataset.color = tagOf(p.tag)?.color || ''; b.dataset.says = p.text.trim(); b.append(i, make('span', {textContent: p.text}));
+    if (recordingFits(p)) { const m = make('span', {className: 'mic', textContent: '🎤', title: t('hasRecording')}); m.setAttribute('aria-label', t('hasRecording')); b.append(m) }
+    return b;
+  }));
+  setPhase(now.phase, now.text); fitFilters();
+}
+/* Three columns when they fit; otherwise each tag takes the width it needs */
+function fitFilters() {
+  const c = $('filters').parentElement; c.classList.add('three');
+  if (c.scrollWidth > c.clientWidth || [...c.querySelectorAll('button')].some(b => b.scrollWidth > b.clientWidth + 1)) c.classList.remove('three');
+}
+addEventListener('resize', fitFilters);
+function drawRecent() {
+  $('clearHistory').disabled = !recent.length;
+  $('recent').replaceChildren(...(recent.length ? recent.map(x => {
+    const b = button(x, () => speakNow(x)); b.dataset.says = x;
+    const has = phrases.some(p => norm(p.text) === norm(x)), plus = button(has ? '✓' : '＋', () => { addPhrase(x); drawRecent() }, t(has ? 'saved' : 'savePhrase')); plus.disabled = has;
+    return make('div', {className: 'item'}, b, button('✎', () => { setText(x); $('text').focus() }, t('editText', {x})), button('➤', () => openSend(x), t('sendThis', {x})), plus);
+  }) : [make('p', {className: 'muted', textContent: t('emptyHistory')})]));
+}
+$('clearHistory').onclick = () => {
+  const before = recent; recent = []; save('recent', recent); drawRecent();
+  offerUndo(t('undoHistory'), () => { recent = [...new Set([...recent, ...before])].slice(0, 20); save('recent', recent); drawRecent() });
+};
+
+/* ---------- Editing tags ---------- */
+const fillTagSelect = (s, id) => { s.replaceChildren(...tags.map(x => new Option(tagLabel(x), x.id)), new Option(t('noTag'), '')); s.value = tagOf(id) ? id : '' };
+function saveTags() { save('tags', tags); fillTagSelect($('newPhraseTag'), $('newPhraseTag').value); drawPhrases(); drawList() }
+const oneEmoji = s => { s = s.trim(); return s ? (self.Intl?.Segmenter ? [...new Intl.Segmenter().segment(s)][0].segment : [...s][0]) : '' };
+const ICONS = '🚨 🆘 🤕 🤒 💊 🩺 🏥 🫁 🚽 🚿 🛏️ 😴 💧 ☕ 🍽️ 🍎 🥣 🥶 🥵 👕 👓 💬 👍 👎 🙏 ✋ ❓ 😀 😢 😡 😂 ❤️ 👨‍👩‍👦 👵 👴 👶 🧑‍⚕️ 🐶 🏠 🚗 📞 📺 🎵 📖 ⚽ 🕯️ 💰 💼 📅 ⏰ ☀️ 🌙 ⭐ 🏷️'.split(' ');
+let onIcon = null;
+function chooseIcon(current, fn) {
+  onIcon = fn; $('otherIcon').value = '';
+  $('iconGrid').replaceChildren(...ICONS.map(e => { const b = button(e, () => useIcon(e)); b.setAttribute('aria-pressed', e === current); return b }));
+  $('iconsDialog').showModal();
+}
+function useIcon(e) { $('iconsDialog').close(); if (e) onIcon?.(e) }
+$('useIcon').onclick = () => useIcon(oneEmoji($('otherIcon').value));
+$('closeIcons').onclick = () => $('iconsDialog').close();
+function drawTags() {
+  $('tags').replaceChildren(...tags.map((x, i) => {
+    const icon = button(x.emoji || '＋', () => chooseIcon(x.emoji, e => { x.emoji = e; icon.textContent = e; saveTags() }), t('changeIcon', {x: x.name}));
+    const name = make('input', {type: 'text', id: 't-' + x.id, value: x.name, autocomplete: 'off', maxLength: 24}); name.setAttribute('aria-label', t('tagName'));
+    const color = make('select'); color.replaceChildren(...COLORS.map(c => new Option(t('color', {x: I18N[lang].colorNames[c]}), c))); color.value = x.color; color.setAttribute('aria-label', t('tagColor', {x: x.name}));
+    name.oninput = () => { const n = name.value.trim(); if (n) { x.name = n; save('tags', tags) } };
+    name.onchange = () => { if (!name.value.trim()) name.value = x.name; saveTags() };
+    color.onchange = () => { x.color = color.value; box.dataset.color = x.color; saveTags() };
+    const move = d => () => { const j = tags.indexOf(x), k = j + d; [tags[j], tags[k]] = [tags[k], tags[j]]; saveTags(); drawTags() };
+    const up = button('↑', move(-1), t('moveUp')), down = button('↓', move(1), t('moveDown')); up.disabled = i === 0; down.disabled = i === tags.length - 1;
+    const remove = button('✕', () => {
+      const at = tags.indexOf(x), its = phrases.filter(p => p.tag === x.id);
+      tags.splice(at, 1); for (const p of its) p.tag = ''; save('phrases', phrases); saveTags(); drawTags();
+      offerUndo(t('undoTag', {x: x.name}), () => { tags.splice(at, 0, x); for (const p of its) if (!p.tag) p.tag = x.id; save('phrases', phrases); saveTags(); drawTags() });
+    }, t('deleteTag', {x: x.name}));
+    const box = make('div', {className: 'tag'}, icon, name, color, make('div', {className: 'row'}, up, down, remove));
+    box.dataset.color = x.color; return box;
+  }));
+}
+$('newTag').onclick = () => {
+  const x = {id: newId(), emoji: '🏷️', name: t('newTagName'), color: COLORS.find(c => !tags.some(y => y.color === c)) || 'gray'};
+  tags.push(x); saveTags(); drawTags(); const f = $('t-' + x.id); f.focus(); f.select();
+};
+$('saveTags').onclick = () => { saveTags(); $('tagsBox').open = false; scrollTo(0, 0) };
+
+/* ---------- Editing phrases ---------- */
+const openGroups = new Set();
+let audioTarget = null;
+function savePhrases() { save('phrases', phrases); drawPhrases(); drawList() }
+function drawList() {
+  const groups = [...tags, {id: '', emoji: '', name: t('noTag'), color: ''}].map(x => [x, phrases.filter(p => x.id ? p.tag === x.id : !tagOf(p.tag))]).filter(([, ps]) => ps.length);
+  $('list').replaceChildren(...groups.map(([x, ps]) => {
+    const d = make('details', {className: 'group', open: openGroups.has(x.id)}, make('summary', {}, tagLabel(x), make('small', {textContent: t(ps.length > 1 ? 'count' : 'count1', {n: ps.length})})), make('div', {className: 'stack'}, ...ps.map((p, i) => phraseCard(p, i, ps))));
+    d.dataset.color = x.color; d.ontoggle = () => { d.open ? openGroups.add(x.id) : openGroups.delete(x.id) }; return d;
+  }));
+  $('trash').hidden = !trashed.length;
+  $('trashed').replaceChildren(...trashed.map(x => button('↩ ' + x.text, () => restore(x.id), t('bringBack', {x: x.text}))));
+}
+function phraseCard(p, i, siblings) {
+  const x = p.text, field = make('input', {type: 'text', id: 'p-' + p.id, value: p.text, autocomplete: 'off'}); field.setAttribute('aria-label', t('phraseText'));
+  const note = make('div', {className: 'stack'});
+  const drawNote = () => {
+    note.replaceChildren(); if (!recordings.has(p.id) || recordingFits(p)) return;
+    note.append(make('p', {className: 'muted', textContent: t('mismatch', {x: recordings.get(p.id)})}),
+      button(t('useAnyway'), async () => { const r = await getRecording(p.id); await putRecording(p.id, p.text, r.blob); await readRecordings(); drawNote() }));
+  };
+  field.oninput = () => { const n = field.value.trim(); if (n) { p.text = n; save('phrases', phrases); drawNote() } };
+  field.onchange = () => { if (!field.value.trim()) field.value = p.text };
+  const tag = make('select'); fillTagSelect(tag, p.tag); tag.setAttribute('aria-label', t('tagOf', {x}));
+  tag.onchange = () => { p.tag = tag.value; openGroups.add(p.tag); savePhrases(); $('p-' + p.id).scrollIntoView({block: 'center'}) };
+  const move = d => () => { const j = phrases.indexOf(p), k = phrases.indexOf(siblings[i + d]); if (k < 0) return; [phrases[j], phrases[k]] = [phrases[k], phrases[j]]; savePhrases() };
+  const up = button('↑', move(-1), t('moveUp')), down = button('↓', move(1), t('moveDown')); up.disabled = i === 0; down.disabled = i === siblings.length - 1;
+  const has = recordings.has(p.id);
+  const audio = button(t(has ? 'removeAudio' : 'addAudio'), async () => {
+    if (!recordings.has(p.id)) { audioTarget = p; $('file').value = ''; $('file').click(); return }
+    const r = await getRecording(p.id); await removeRecording(p.id); await readRecordings(); drawList();
+    offerUndo(t('giveAudioBack', {x: p.text}), async () => { await putRecording(p.id, r.text, r.blob); await readRecordings(); drawList() });
+  }, t(has ? 'removeAudioOf' : 'audioFor', {x}));
+  const remove = button('✕', () => {
+    const at = phrases.indexOf(p); phrases.splice(at, 1);
+    trashed = [{...p, when: Date.now()}, ...trashed]; save('trashed', trashed); savePhrases();
+    offerUndo(t('undoPhrase', {x: p.text}), () => restore(p.id, at));
+  }, t('deletePhrase', {x}));
+  drawNote(); return make('div', {className: 'card'}, field, tag, make('div', {className: 'row'}, up, down, audio, remove), note);
+}
+function restore(id, at = phrases.length) {
+  const x = trashed.find(y => y.id === id); if (!x) return;
+  trashed = trashed.filter(y => y !== x); save('trashed', trashed);
+  const {when, ...p} = x; phrases.splice(at, 0, p); savePhrases();
+}
+$('file').onchange = async () => {
+  const f = $('file').files[0], p = audioTarget; if (!f || !p) return;
+  hush(); notify('');
+  try { await play(f, p.text, turn) } catch (e) { notify(t('badAudio')); return }
+  try { await putRecording(p.id, p.text, f); await readRecordings(); drawList() } catch (e) { notify(t('noStore')) }
+};
+function addPhrase(text, tag) {
+  text = text.trim(); if (!text) return false;
+  if (phrases.some(p => norm(p.text) === norm(text))) { notify(t('exists')); return false }
+  phrases.push(createPhrase(text, tag)); savePhrases(); return true;
+}
+$('newPhrase').oninput = () => { const h = hint($('newPhrase').value); if (h && tagOf(h[2])) $('newPhraseTag').value = h[2] };
+$('newPhrase').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('add').click() };
+$('add').onclick = () => {
+  notify(''); const tag = $('newPhraseTag').value; openGroups.add(tag);
+  if (!addPhrase($('newPhrase').value, tag)) return;
+  $('newPhrase').value = ''; $('add').textContent = t('added'); setTimeout(() => { $('add').textContent = t('addPhrase') }, 2500);
+};
+function setEditing(on) {
+  $('editor').hidden = !on; $('view').hidden = on;
+  if (on) { openGroups.clear(); $('tagsBox').open = false; drawTags(); drawList() } else drawPhrases();
+  fitTop(); scrollTo(0, 0);
+}
+$('edit').onclick = () => withLock(() => setEditing(true));
+$('done').onclick = () => setEditing(false);
+
+/* ---------- Tabs and lock ---------- */
+function fitTop() {
+  const e = !$('editor').hidden; $('done').hidden = !e;
+  $('top').classList.toggle('editing', e); $('top').classList.toggle('compact', e || !$('tab-settings').hidden);
+}
+function openTab(n) {
+  for (const x of ['phrases', 'history', 'settings']) $('tab-' + x).hidden = x !== n;
+  for (const b of all('nav button')) b.dataset.tab === n ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
+  if (n !== 'phrases' && !$('editor').hidden) setEditing(false);
+  if (n === 'phrases') drawPhrases(); if (n === 'history') drawRecent();
+  fitTop(); fitField(); notify(''); scrollTo(0, 0);
+}
+let afterUnlock = null, holdTimer = 0;
+function withLock(fn) { if (!load('lock', false)) return fn(); afterUnlock = fn; $('unlock').showModal() }
+function release() { clearTimeout(holdTimer); $('hold').classList.remove('holding') }
+function press() {
+  release(); void $('hold').offsetWidth; $('hold').classList.add('holding');
+  holdTimer = setTimeout(() => { release(); const f = afterUnlock; $('unlock').close(); f?.() }, 2000);
+}
+$('hold').onpointerdown = press;
+for (const e of ['pointerup', 'pointerleave', 'pointercancel', 'keyup', 'blur']) $('hold').addEventListener(e, release);
+$('hold').onkeydown = e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) press() };
+$('hold').oncontextmenu = e => e.preventDefault();
+$('closeUnlock').onclick = () => $('unlock').close();
+$('unlock').onclose = () => { release(); afterUnlock = null };
+for (const b of all('nav button')) b.onclick = () => b.dataset.tab === 'settings' && $('tab-settings').hidden ? withLock(() => openTab('settings')) : openTab(b.dataset.tab);
+
+/* ---------- Settings: external voice ---------- */
+const setStatus = s => { $('status').textContent = s };
+function foldKey(open) {
+  const has = !!load('apiKey', '');
+  $('linked').hidden = $('forget').hidden = !has; $('keyBlock').hidden = has && !open;
+  $('keyOptions').textContent = t(open ? 'collapse' : 'keyOptions'); $('keyOptions').setAttribute('aria-expanded', !!open);
+  $('connect').textContent = t(has ? 'refresh' : 'connect'); $('apiKey').placeholder = has ? t('keyReplace') : '';
+}
+$('keyOptions').onclick = () => foldKey($('keyBlock').hidden);
+function drawExternalVoices() {
+  const list = load('extVoices', []);
+  $('extBlock').hidden = !load('apiKey', '') || !list.length;
+  $('extVoice').replaceChildren(...list.map(v => new Option(v.name + ' (' + t(v.kind) + ')', v.id)));
+  if (!list.length) return;
+  if (!list.some(v => v.id === load('extVoice', ''))) save('extVoice', (list.find(v => v.own) || list[0]).id);
+  $('extVoice').value = load('extVoice', '');
+}
+async function listVoices(type) {
+  const out = []; let page = '';
+  for (let n = 0; n < 5; n++) {
+    const j = await (await callApi('/v2/voices?page_size=100&voice_type=' + type + (page ? '&next_page_token=' + encodeURIComponent(page) : ''))).json();
+    out.push(...j.voices); page = j.has_more && j.next_page_token; if (!page) break;
+  }
+  return out;
+}
+/* 'community' is the public library, which ElevenLabs refuses through the API on the free plan */
+async function findVoices() {
+  const kinds = {cloned: 'cloned', professional: 'cloned', generated: 'created'}, out = [], seen = new Set();
+  const add = (vs, f) => { for (const v of vs) if (!seen.has(v.voice_id)) { seen.add(v.voice_id); out.push({id: v.voice_id, name: v.name, ...f(v)}) } };
+  const mine = await listVoices('non-community'), standard = await listVoices('default');
+  add(mine.filter(v => v.category !== 'premade'), v => ({kind: kinds[v.category] || 'created', own: true}));
+  add([...mine, ...standard], () => ({kind: 'standard', own: false}));
+  if (load('paid', false)) add(await listVoices('community'), () => ({kind: 'paidPlan', own: false}));
+  if (!out.length) throw new Error(t('noVoices'));
+  save('extVoices', out); drawExternalVoices(); return out.length;
+}
+$('connect').onclick = async () => {
+  const fresh = $('apiKey').value.trim(), old = load('apiKey', '');
+  if (!fresh && !old) { setStatus(t('pasteKey')); return }
+  if (fresh && !/^sk_/.test(fresh)) { setStatus(t('badKey')); return }
+  if (fresh) save('apiKey', fresh);
+  setStatus(t('searching')); $('connect').disabled = true;
+  try {
+    const n = await findVoices();
+    if (fresh) { save('source', 'eleven'); $('source').value = 'eleven' }
+    $('apiKey').value = ''; foldKey(false); setStatus(t('found', {n}));
+  } catch (e) { if (fresh) save('apiKey', old); setStatus(e.message) }
+  $('connect').disabled = false;
+};
+$('paid').onchange = () => { save('paid', $('paid').checked); if (load('apiKey', '')) $('connect').click() };
+$('forget').onclick = () => askTwice($('forget'), t('confirmForget'), () => {
+  save('apiKey', ''); save('extVoices', []); save('source', 'device'); $('source').value = 'device'; drawExternalVoices(); foldKey(false); setStatus(t('forgotten'));
+});
+$('source').onchange = () => { save('source', $('source').value); setStatus($('source').value === 'eleven' && !externalReady() ? t('connectBelow') : '') };
+$('extVoice').onchange = () => save('extVoice', $('extVoice').value);
+$('model').onchange = () => save('model', $('model').value);
+$('test').onclick = () => say(t('testText'));
+$('prepare').onclick = async () => {
+  $('prepare').disabled = true; let n = 0;
+  try {
+    for (const p of [...phrases]) { setStatus(t('preparing', {n: ++n, total: phrases.length})); if (!recordingFits(p) && !await getCached(cacheKey(p.text))) await generate(p.text) }
+    setStatus(t('prepared'));
+  } catch (e) { setStatus(t('stoppedAt', {n, x: e.message})) }
+  $('prepare').disabled = false;
+};
+
+/* ---------- Settings: phone voice, screen and language ---------- */
+function drawDeviceVoices() {
+  const list = canSpeak ? deviceVoices() : [], chosen = load('deviceVoice_' + lang, '');
+  $('deviceVoice').replaceChildren(...(list.length ? list.map(v => new Option(v.name, v.voiceURI)) : [new Option(t('deviceDefault'), '')]));
+  if (list.some(v => v.voiceURI === chosen)) $('deviceVoice').value = chosen;
+}
+if (canSpeak) speechSynthesis.onvoiceschanged = drawDeviceVoices;
+$('deviceVoice').onchange = () => save('deviceVoice_' + lang, $('deviceVoice').value);
+const drawRate = () => { $('rateValue').textContent = Number($('rate').value).toLocaleString(document.documentElement.lang, {minimumFractionDigits: 1}) + '×' };
+$('rate').oninput = drawRate; $('rate').onchange = () => save('rate', $('rate').value);
+for (const id of ['size', 'theme']) $(id).onchange = () => {
+  const v = $(id).value, d = document.documentElement.dataset; save(id, v); v ? d[id] = v : delete d[id]; fitField();
+};
+$('lock').onchange = () => save('lock', $('lock').checked);
+$('lang').replaceChildren(...Object.entries(I18N).map(([c, l]) => new Option(l.name, c)));
+$('lang').onchange = () => setLang($('lang').value);
+
+/* ---------- Backup ---------- */
+const toDataUrl = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(b) });
+$('exportCopy').onclick = async () => {
+  try {
+    await readRecordings(); const recs = [];
+    for (const id of recordings.keys()) if (phrases.some(p => p.id === id)) { const r = await getRecording(id); recs.push({id, text: r.text, audio: await toDataUrl(r.blob)}) }
+    const data = {app: 'speakstill', version: 1, phrases, tags, recordings: recs, settings: Object.fromEntries(['rate', 'theme', 'size'].map(k => [k, load(k, null)]))};
+    downloadFile(new File([JSON.stringify(data)], 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}));
+    $('copyStatus').textContent = t('copySaved', {n: phrases.length, r: recs.length});
+  } catch (e) { $('copyStatus').textContent = t('copyFailed') }
+};
+/* Copies from "Minha voz", the Portuguese app that came before SpeakStill, are accepted too */
+function fromMinhaVoz(d) {
+  const ids = {urgente: 'urgent', respostas: 'answers', necessidades: 'needs', conversa: 'talk'}, id = x => ids[x] || x || '';
+  const colors = {urgente: 'red', respostas: 'green', necessidades: 'blue', conversa: 'purple', laranja: 'orange', rosa: 'pink', cinza: 'gray'};
+  return {
+    phrases: d.frases.map(f => typeof f === 'string' ? {id: f, text: f} : {id: f.id, text: f.texto, tag: id(f.grupo)}),
+    tags: (d.tags || []).map(x => ({id: id(x.id), emoji: x.emoji, name: x.nome, color: colors[x.cor]})),
+    recordings: (d.gravacoes || []).map(g => ({id: g.id || g.frase, text: g.texto || g.frase, audio: g.audio})),
+    settings: {rate: d.ajustes?.vel, theme: d.ajustes?.tema, size: {grande: 'large', extra: 'xlarge'}[d.ajustes?.letra]}
+  };
+}
+$('importCopy').onclick = () => { $('copyFile').value = ''; $('copyFile').click() };
+$('copyFile').onchange = async () => {
+  const file = $('copyFile').files[0]; if (!file) return;
+  let d; $('replace').hidden = true;
+  try { d = JSON.parse(await file.text()); if (d.app === 'minha-voz') d = fromMinhaVoz(d); else if (d.app !== 'speakstill') throw 0; if (!Array.isArray(d.phrases)) throw 0 }
+  catch (e) { $('copyStatus').textContent = t('notCopy'); return }
+  try {
+    const tagHere = new Map(), phraseHere = new Map(), fresh = [], clashes = []; let r = 0;
+    for (const x of Array.isArray(d.tags) ? d.tags : []) {
+      if (typeof x?.id !== 'string' || typeof x.name !== 'string' || !x.name.trim()) continue;
+      let here = tagOf(x.id) || tags.find(y => norm(y.name) === norm(x.name));
+      if (!here) tags.push(here = {id: x.id, emoji: oneEmoji(String(x.emoji || '')), name: x.name.trim().slice(0, 24), color: COLORS.includes(x.color) ? x.color : 'gray'});
+      tagHere.set(x.id, here.id);
+    }
+    for (const x of d.phrases) {
+      const text = String(x?.text || '').trim(); if (!text) continue;
+      /* the same starter phrase in another language is not a new phrase */
+      const starter = x.k && Object.values(I18N).some(l => l.phraseSet[x.k] === text);
+      let p = phrases.find(y => y.id === x.id) || [...phrases, ...fresh].find(y => y.text === text) || (starter && phrases.find(y => y.k === x.k && y.text === I18N[lang].phraseSet[y.k]));
+      if (!p) { p = createPhrase(text, x.tag === undefined ? undefined : tagHere.get(x.tag) || tagOf(x.tag)?.id || ''); if (typeof x.id === 'string' && x.id !== text) p.id = x.id; fresh.push(p) }
+      phraseHere.set(x.id, p);
+    }
+    phrases.push(...fresh); trashed = trashed.filter(x => !fresh.some(p => p.id === x.id));
+    save('tags', tags); save('trashed', trashed); save('phrases', phrases);
+    for (const g of d.recordings || []) {
+      const p = phraseHere.get(g.id); if (!p || typeof g.text !== 'string' || !/^data:[^,]*;base64,/.test(g.audio)) continue;
+      const [head, body] = g.audio.split(','), blob = new Blob([Uint8Array.from(atob(body), c => c.charCodeAt(0))], {type: head.slice(5).replace(/;base64$/, '')});
+      if (recordings.has(p.id)) { clashes.push([p.id, g.text, blob]); continue }
+      await putRecording(p.id, g.text, blob); r++;
+    }
+    for (const [k, v] of Object.entries(d.settings || {})) if (['rate', 'theme', 'size'].includes(k) && v != null && load(k, null) === null && /^[\w.]*$/.test(v)) { $(k).value = v; $(k).onchange() }
+    if (clashes.length) {
+      $('replace').hidden = false; $('replace').textContent = t('replaceAsk', {n: clashes.length});
+      $('replace').onclick = async () => { for (const c of clashes) await putRecording(...c); await readRecordings(); $('replace').hidden = true; $('copyStatus').textContent = t('replaced') };
+    }
+    await readRecordings(); fillTagSelect($('newPhraseTag'), 'talk'); drawRate(); drawPhrases(); drawRecent();
+    $('copyStatus').textContent = t('restored', {n: fresh.length, r});
+  } catch (e) { $('copyStatus').textContent = t('restoreFailed') }
+};
+
+/* ---------- Start ---------- */
+function renderAll() {
+  translatePage(); $('lang').value = lang; hideUndo(); drawCall(); setPhase(now.phase, now.text);
+  fillTagSelect($('newPhraseTag'), $('newPhraseTag').value || 'talk');
+  drawDeviceVoices(); drawExternalVoices(); foldKey(false); setStatus(''); $('copyStatus').textContent = ''; drawRate();
+  drawPhrases(); drawRecent(); fitField();
+}
+for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme', ''], ['model', 'eleven_flash_v2_5']]) $(id).value = load(id, d);
+$('paid').checked = load('paid', false); $('lock').checked = load('lock', false);
+$('text').value = load('draft', '');
+renderAll(); openTab('phrases');
+tidy().catch(() => {});
+try { navigator.storage?.persist?.().catch(() => {}) } catch (e) {}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

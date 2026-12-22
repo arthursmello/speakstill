@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SpeakStill: free text-to-speech app for people who cannot speak</title>
+<meta name="description" content="Free, open-source AAC app. Type or tap a phrase and your phone says it out loud. Made for ALS/MND, stroke, aphasia and other causes of speech loss. Works offline, no account.">
+<meta property="og:title" content="SpeakStill">
+<meta property="og:description" content="Free text-to-speech app for people who cannot speak. Works offline, no account.">
+<meta name="theme-color" content="#00696f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<script>
+/* Before the first paint, so the screen does not flash */
+try{const r=document.documentElement,g=k=>JSON.parse(localStorage.getItem('ss_'+k));
+  if(g('theme'))r.dataset.theme=g('theme'); if(g('size'))r.dataset.size=g('size')}catch(e){}
+</script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header id="top"><div>
+  <div class="field">
+    <textarea id="text" rows="1" data-ta="textLabel" data-tp="typeHere"></textarea>
+    <button id="clearText" hidden></button>
+  </div>
+  <div class="row1">
+    <button id="done" class="primary" data-t="done" hidden></button>
+    <button id="speak" class="primary"></button>
+    <button id="stop" data-t="stop"></button>
+    <button id="call" class="danger"></button>
+  </div>
+  <div class="row2">
+    <button id="repeat" data-t="repeat"></button>
+    <button id="send" data-t="send"></button>
+    <button id="show" data-t="show"></button>
+  </div>
+  <p id="notice" role="alert"></p>
+  <button id="undo" hidden></button>
+</div></header>
+
+<main>
+<section id="tab-phrases" data-ta="phrases">
+  <div id="view" class="stack">
+    <div class="filters"><div id="filters"></div><button id="edit" data-t="edit"></button></div>
+    <div id="phrases" class="grid"></div>
+  </div>
+  <div id="editor" class="stack" hidden>
+    <details class="card" id="tagsBox"><summary data-t="tags"></summary><div class="stack">
+      <div id="tags" class="stack"></div>
+      <div class="pair"><button id="newTag" data-t="newTag"></button><button id="saveTags" class="primary" data-t="save"></button></div>
+    </div></details>
+    <div class="card">
+      <h2><label for="newPhrase" data-t="newPhrase"></label></h2>
+      <input type="text" id="newPhrase" autocomplete="off" data-tp="writePhrase">
+      <label for="newPhraseTag" data-t="tag"></label>
+      <select id="newPhraseTag"></select>
+      <button id="add" class="primary" data-t="addPhrase"></button>
+    </div>
+    <h2 id="listTitle" data-t="savedPhrases"></h2>
+    <div id="list" class="stack"></div>
+    <div id="trash" class="card" hidden><h2 data-t="trash"></h2><div id="trashed" class="stack"></div></div>
+  </div>
+</section>
+
+<section id="tab-history" hidden>
+  <div class="head"><h2 data-t="lastSpoken"></h2><button id="clearHistory" data-t="clear"></button></div>
+  <div id="recent" class="stack"></div>
+</section>
+
+<section id="tab-settings" hidden>
+  <div class="card">
+    <label for="lang">🌐 <span data-t="language"></span></label>
+    <select id="lang"></select>
+  </div>
+  <div class="card">
+    <h2 data-t="voice"></h2>
+    <label for="source" data-t="whichVoice"></label>
+    <select id="source"><option value="device" data-t="deviceVoice"></option><option value="eleven" data-t="extVoiceFull"></option></select>
+    <label for="deviceVoice" data-t="deviceVoice"></label>
+    <select id="deviceVoice"></select>
+    <label for="rate"><span data-t="speed"></span>: <output id="rateValue" for="rate"></output></label>
+    <input type="range" id="rate" min="0.6" max="1.6" step="0.1" value="1">
+    <button id="test" data-t="testVoice"></button>
+  </div>
+  <div class="card">
+    <h2 data-t="extVoiceFull"></h2>
+    <div id="linked" class="head" hidden><span data-t="connected"></span><button id="keyOptions" aria-controls="keyBlock"></button></div>
+    <div id="keyBlock" class="stack">
+      <label for="apiKey" data-t="apiKey"></label>
+      <input type="password" id="apiKey" autocomplete="off" spellcheck="false">
+      <p class="muted" data-t="keyHelp"></p>
+      <label class="check"><input type="checkbox" id="paid"> <span data-t="showPaid"></span></label>
+      <button id="connect" class="primary"></button>
+      <button id="forget" class="danger" data-t="forgetKey"></button>
+    </div>
+    <div id="extBlock" class="stack" hidden>
+      <label for="extVoice" data-t="extVoice"></label>
+      <select id="extVoice"></select>
+      <label for="model" data-t="model"></label>
+      <select id="model"><option value="eleven_flash_v2_5" data-t="modelFlash"></option><option value="eleven_v4_turbo" data-t="modelTurbo"></option></select>
+      <button id="prepare" data-t="prepare"></button>
+      <p class="muted" data-t="prepareHelp"></p>
+    </div>
+    <p id="status" role="status"></p>
+  </div>
+  <div class="card">
+    <h2 data-t="callTitle"></h2>
+    <p data-t="callHelp"></p>
+    <p class="muted" data-t="callVolume"></p>
+  </div>
+  <div class="card">
+    <h2 data-t="screen"></h2>
+    <label for="size" data-t="textSize"></label>
+    <select id="size"><option value="" data-t="sizeNormal"></option><option value="large" data-t="sizeLarge"></option><option value="xlarge" data-t="sizeXlarge"></option></select>
+    <label for="theme" data-t="colors"></label>
+    <select id="theme"><option value="" data-t="themeAuto"></option><option value="light" data-t="themeLight"></option><option value="dark" data-t="themeDark"></option></select>
+    <label class="check"><input type="checkbox" id="lock"> <span data-t="lock"></span></label>
+    <p class="muted" data-t="lockHelp"></p>
+  </div>
+  <div class="card">
+    <h2 data-t="backup"></h2>
+    <p class="muted" data-t="backupHelp"></p>
+    <button id="exportCopy" data-t="saveCopy"></button>
+    <button id="importCopy" data-t="restoreCopy"></button>
+    <p id="copyStatus" role="status"></p>
+    <button id="replace" hidden></button>
+  </div>
+  <p class="muted" style="text-align:center;padding:8px"><a href="https://github.com/arthursmello/speakstill" style="color:inherit" data-t="about"></a></p>
+</section>
+</main>
+
+<nav>
+  <button data-tab="phrases" data-t="phrases"></button><button data-tab="history" data-t="history"></button><button data-tab="settings" data-t="settings"></button>
+</nav>
+
+<dialog id="sendDialog" aria-labelledby="sendTitle"><div>
+  <h2 id="sendTitle" data-t="sendAudio"></h2>
+  <p id="sendPhrase"></p>
+  <p id="sendStatus" role="status"></p>
+  <button id="share" class="primary" data-t="share"></button>
+  <button id="download" data-t="saveDevice"></button>
+  <button id="closeSend" data-t="close"></button>
+</div></dialog>
+<dialog id="big" data-ta="show"><div>
+  <div id="stage"></div>
+  <p id="noticeBig" role="alert"></p>
+  <div class="row2"><button id="flip" data-t="flip"></button><button id="speakBig" data-t="speak"></button><button id="closeBig" data-t="closeX"></button></div>
+</div></dialog>
+<dialog id="iconsDialog" aria-labelledby="iconsTitle"><div>
+  <h2 id="iconsTitle" data-t="chooseIcon"></h2>
+  <div id="iconGrid"></div>
+  <label for="otherIcon" data-t="otherEmoji"></label>
+  <div class="pair"><input type="text" id="otherIcon" autocomplete="off"><button id="useIcon" data-t="use"></button></div>
+  <button id="closeIcons" data-t="back"></button>
+</div></dialog>
+<dialog id="unlock" aria-labelledby="unlockTitle"><div>
+  <h2 id="unlockTitle" data-t="locked"></h2>
+  <button id="hold" data-t="hold"></button>
+  <button id="closeUnlock" data-t="back"></button>
+</div></dialog>
+<input type="file" id="file" accept="audio/*,.opus,.ogg,.m4a" hidden>
+<input type="file" id="copyFile" accept=".json,application/json" hidden>
+<script src="i18n.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
