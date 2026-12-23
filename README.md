@@ -48,7 +48,7 @@ It is for testing only. It keeps its own data, so save a backup on the site and 
 
 ## Privacy
 
-Phrases, recordings and the ElevenLabs key stay on the device. There is no server and no tracking. Only if you connect ElevenLabs, the text to be spoken is sent to them.
+Phrases, recordings and the ElevenLabs key stay on the device. What people write and say never passes through us. The official site counts how many times it is opened, without cookies, and anyone can turn that off in **Settings**. Only if you connect ElevenLabs, the text to be spoken is sent to them.
 
 ## Limits
 

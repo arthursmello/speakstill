@@ -43,7 +43,8 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     g.evaluate("addPhrase('My own phrase')"); g.reload(); g.wait_for_timeout(300); ok('phrases stay after closing', g.evaluate("phrases.some(p=>p.text==='My own phrase')"))
     g.evaluate("addPhrase('<img src=x onerror=window.hacked=1>')"); g.wait_for_timeout(200); ok('text never becomes code', not g.evaluate('window.hacked'))
 
-    g.evaluate("openTab('settings')"); g.fill('#apiKey', 'sk_test'); g.click('#connect'); g.wait_for_timeout(400); ok('connects', g.evaluate("load('apiKey')") == 'sk_test')
+    g.evaluate("openTab('settings')"); ok('external options stay folded', not g.is_visible('#extBox') and g.is_visible('#deviceVoice') and g.is_visible('#testDevice #test'))
+    g.select_option('#source', 'eleven'); ok('external options open', g.is_visible('#extBox') and not g.is_visible('#deviceVoice')); g.fill('#apiKey', 'sk_test'); g.click('#connect'); g.wait_for_timeout(400); ok('connects', g.evaluate("load('apiKey')") == 'sk_test'); ok('test button goes with the voice', g.is_visible('#testExt #test'))
     g.click('#prepare'); g.click('#prepare'); g.wait_for_timeout(300); ok('does not spend credits without a yes', not spent)
     with g.expect_download() as d: g.click('#exportCopy')
     full = os.path.join(tmp, 'full.json'); d.value.save_as(full); g.uncheck('#copyAll')

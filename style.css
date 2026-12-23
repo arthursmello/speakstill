@@ -18,6 +18,8 @@ button:disabled{opacity:.4;cursor:default}
 textarea,select,input:is([type=text],[type=password]){width:100%;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px;min-height:52px}
 h1,h2,h3,p{margin:0}
 h2{font-size:1.1rem}
+.button{display:flex;align-items:center;justify-content:center;text-align:center;text-decoration:none;color:inherit;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:8px 12px;min-height:52px;font-weight:600}
+#mailText{text-align:center;user-select:all;-webkit-user-select:all;overflow-wrap:anywhere}
 .primary{background:var(--ac);border-color:var(--ac);color:var(--on)}
 .danger{color:var(--warn);border-color:var(--warn)}
 .confirm{background:var(--warn);color:var(--bg)}

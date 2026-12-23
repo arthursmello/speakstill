@@ -116,8 +116,9 @@ public class MainActivity extends Activity {
         }
         @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
             if (isOurs(r.getUrl())) return false;
-            if (!"https".equals(r.getUrl().getScheme())) return true; // a page must not open other apps with special addresses
-            try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (ActivityNotFoundException ignored) {}
+            boolean mail = "mailto".equals(r.getUrl().getScheme());
+            if (!mail && !"https".equals(r.getUrl().getScheme())) return true; // a page must not open other apps with special addresses
+            try { startActivity(new Intent(mail ? Intent.ACTION_SENDTO : Intent.ACTION_VIEW, r.getUrl())); } catch (ActivityNotFoundException ignored) {}
             return true;
         }
         /* Android can end the part that draws the pages, for example without memory. By default the whole app

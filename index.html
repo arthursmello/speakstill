@@ -89,13 +89,15 @@
     <h2 data-t="voice"></h2>
     <label for="source" data-t="whichVoice"></label>
     <select id="source"><option value="device" data-t="deviceVoice"></option><option value="eleven" data-t="extVoiceFull"></option></select>
-    <label for="deviceVoice" data-t="deviceVoice"></label>
-    <select id="deviceVoice"></select>
+    <div id="deviceBox" class="stack">
+      <label for="deviceVoice" data-t="deviceVoice"></label>
+      <select id="deviceVoice"></select>
+    </div>
     <label for="rate"><span data-t="speed"></span>: <output id="rateValue" for="rate"></output></label>
     <input type="range" id="rate" min="0.6" max="1.6" step="0.1" value="1">
-    <button id="test" data-t="testVoice"></button>
+    <div id="testDevice" class="stack"><button id="test" data-t="testVoice"></button></div>
   </div>
-  <div class="card">
+  <div class="card" id="extBox" hidden>
     <h2 data-t="extVoiceFull"></h2>
     <div id="linked" class="head" hidden><span data-t="connected"></span><button id="keyOptions" aria-controls="keyBlock"></button></div>
     <div id="keyBlock" class="stack">
@@ -116,6 +118,7 @@
       <select id="extVoice"></select>
       <label for="model" data-t="model"></label>
       <select id="model"><option value="eleven_flash_v2_5" data-t="modelFlash"></option><option value="eleven_v4_turbo" data-t="modelTurbo"></option></select>
+      <div id="testExt" class="stack"></div>
       <button id="prepare" data-t="prepare"></button>
       <p class="muted" data-t="prepareHelp"></p>
     </div>
@@ -151,8 +154,20 @@
   <div class="card">
     <h2 data-t="privacy"></h2>
     <p class="muted" data-t="privacyText"></p>
+    <div id="countBox" class="stack" hidden>
+      <p class="muted" data-t="countText"></p>
+      <label class="check"><input type="checkbox" id="count"> <span data-t="countMe"></span></label>
+    </div>
     <button id="wipe" class="danger" data-t="wipe"></button>
     <p id="wipeStatus" role="status"></p>
+  </div>
+  <div class="card">
+    <h2 data-t="contact"></h2>
+    <p data-t="contactHelp"></p>
+    <a id="mail" class="button" data-t="contactMail"></a>
+    <p class="muted" id="mailText"></p>
+    <a class="button" href="https://github.com/arthursmello/speakstill/issues/new/choose" target="_blank" rel="noopener" data-t="contactGithub"></a>
+    <p class="muted" data-t="contactCare"></p>
   </div>
   <p class="muted about"><a href="https://github.com/arthursmello/speakstill" data-t="about"></a></p>
 </section>

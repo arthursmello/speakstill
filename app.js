@@ -60,6 +60,9 @@ function setLang(next) {
   for (const p of phrases) if (p.k && p.text === old.phraseSet[p.k] && !recordings.has(p.id)) p.text = I18N[lang].phraseSet[p.k];
   for (const x of tags) if (x.k && x.name === old.tagSet[x.k]) x.name = I18N[lang].tagSet[x.k];
   save('phrases', phrases); save('tags', tags);
+  /* The external voices follow too. A cloned or created voice is personal, so it is never replaced */
+  save('voiceLang', null); const voices = loadList('extVoices'), mine = voices.find(v => v.id === load('extVoice', '')), ready = voices.filter(v => !v.own);
+  if (mine && !mine.own && !mine.langs?.includes(next)) { const other = ready.find(v => v.langs?.[0] === next) || ready.find(v => v.langs?.includes(next)); if (other) save('extVoice', other.id) }
   hush(); renderAll();
 }
 
@@ -634,6 +637,11 @@ for (const b of all('nav button')) b.onclick = () => b.dataset.tab === 'settings
 
 /* ---------- Settings: external voice ---------- */
 const setStatus = s => { $('status').textContent = s };
+/* Only the options of the chosen voice are on screen, and the test button goes with them */
+function drawSource() {
+  const ext = $('source').value === 'eleven';
+  $('deviceBox').hidden = ext; $('extBox').hidden = !ext; $(ext ? 'testExt' : 'testDevice').append($('test'));
+}
 function foldKey(open) {
   const has = !!load('apiKey', '');
   $('linked').hidden = $('forget').hidden = !has; $('keyBlock').hidden = has && !open;
@@ -666,7 +674,8 @@ function drawExternalVoices() {
   const list = every.filter(v => !only || v.own || v.id === load('extVoice', '') || v.langs?.includes(only))
     .sort((a, b) => !!b.own - !!a.own || (only ? (b.langs?.[0] === only) - (a.langs?.[0] === only) : 0));
   $('extBlock').hidden = !load('apiKey', '') || !list.length;
-  $('extVoice').replaceChildren(...list.map(v => new Option(v.name + ' (' + [t(v.kind), v.langs?.[0] && langName(v.langs[0], lang)].filter(Boolean).join(', ') + ')', v.id)));
+  const wanted = only || lang, about = v => { const own = v.langs?.[0]; return own && own !== wanted && v.langs.includes(wanted) ? t('speaksToo', {x: langName(wanted, lang), y: langName(own, lang)}) : own && langName(own, lang) };
+  $('extVoice').replaceChildren(...list.map(v => new Option(v.name + ' (' + [t(v.kind), about(v)].filter(Boolean).join(', ') + ')', v.id)));
   if (!list.length) return;
   if (!list.some(v => v.id === load('extVoice', ''))) save('extVoice', (list.find(v => v.own) || list[0]).id);
   $('extVoice').value = load('extVoice', '');
@@ -704,9 +713,9 @@ $('connect').onclick = async () => {
 };
 $('paid').onchange = () => { save('paid', $('paid').checked); if (load('apiKey', '')) $('connect').click() };
 $('forget').onclick = () => askTwice($('forget'), t('confirmForget'), () => {
-  save('apiKey', ''); save('extVoices', []); save('extVoice', ''); save('voiceLang', null); save('source', 'device'); clearStores('cache', 'usage').catch(() => {}); $('source').value = 'device'; drawExternalVoices(); foldKey(false); setStatus(t('forgotten'));
+  save('apiKey', ''); save('extVoices', []); save('extVoice', ''); save('voiceLang', null); save('source', 'device'); clearStores('cache', 'usage').catch(() => {}); $('source').value = 'device'; drawExternalVoices(); foldKey(false); setStatus(''); drawSource(); notify(t('forgotten')); /* at the top, because the external part closes */
 });
-$('source').onchange = () => { save('source', $('source').value); setStatus($('source').value === 'eleven' && !externalReady() ? t('connectBelow') : '') };
+$('source').onchange = () => { save('source', $('source').value); drawSource(); setStatus($('source').value === 'eleven' && !externalReady() ? t('connectBelow') : '') };
 $('voiceLang').onchange = () => { save('voiceLang', $('voiceLang').value); drawExternalVoices() };
 $('extVoice').onchange = () => save('extVoice', $('extVoice').value);
 $('model').onchange = () => save('model', $('model').value);
@@ -746,13 +755,13 @@ $('rate').oninput = drawRate; $('rate').onchange = () => save('rate', $('rate').
 for (const id of ['size', 'theme']) $(id).onchange = () => {
   const v = $(id).value, d = document.documentElement.dataset; save(id, v); v ? d[id] = v : delete d[id]; fitField();
 };
-for (const id of ['simple', 'suggest', 'lock']) $(id).onchange = () => save(id, $(id).checked);
+for (const id of ['simple', 'suggest', 'lock', 'count']) $(id).onchange = () => save(id, $(id).checked);
 $('lang').replaceChildren(...Object.entries(I18N).map(([c, l]) => new Option(l.name, c)));
 $('lang').onchange = () => setLang($('lang').value);
 
 /* ---------- Backup ---------- */
 const toDataUrl = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(b) });
-const SWITCHES = ['simple', 'suggest', 'lock'], voiceKeys = () => Object.keys(I18N).map(l => 'deviceVoice_' + l);
+const SWITCHES = ['simple', 'suggest', 'lock', 'count'], voiceKeys = () => Object.keys(I18N).map(l => 'deviceVoice_' + l);
 const setTo = keys => Object.fromEntries(keys.map(k => [k, load(k, null)]).filter(([, v]) => v !== null));
 /* The whole app in one file. Without the private part (history, trash and ElevenLabs) it can be given to other people */
 async function makeCopy(everything) {
@@ -797,7 +806,7 @@ function offerKey(e, audios) {
     save('apiKey', e.apiKey); save('extVoices', voices); save('extVoice', isText(e.extVoice) ? e.extVoice : ''); save('voiceLang', isText(e.voiceLang) ? e.voiceLang : null);
     save('paid', e.paid === true); $('paid').checked = e.paid === true;
     for (const k of ['source', 'model']) if ([...$(k).options].some(o => o.value === e[k])) { save(k, e[k]); $(k).value = e[k] }
-    drawExternalVoices(); foldKey(false); $('copyStatus').textContent = t('keyRestored');
+    drawSource(); drawExternalVoices(); foldKey(false); $('copyStatus').textContent = t('keyRestored');
     for (const x of Array.isArray(audios) ? audios.slice(0, 400) : []) try { if (isText(x.key)) await putCached(x.key, fromDataUrl(x.audio)) } catch (err) {}
   };
 }
@@ -886,6 +895,21 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e
 addEventListener('appinstalled', () => { $('installBox').hidden = true });
 $('install').onclick = async () => { const i = installer; if (!i) return; installer = null; try { await i.prompt(); if ((await i.userChoice).outcome === 'accepted') { $('installBox').hidden = true; return } } catch (e) {} drawInstall() };
 
+/* ---------- Visit count. It tells only that the app was opened, from where and on what kind of device. It never sees phrases, texts, voices or keys.
+   Only on the official site: not in the Android app, in copies of the project or for people who turned it off or ask browsers not to be tracked ---------- */
+const COUNTED = /^(speakstill\.vercel\.app|(www\.)?speakstill\.org)$/.test(location.hostname);
+$('countBox').hidden = !COUNTED;
+if (COUNTED && load('count', true) && !navigator.globalPrivacyControl && navigator.doNotTrack !== '1') {
+  window.va = (...a) => (window.vaq = window.vaq || []).push(a);
+  /* The address goes without anything after the "?", and says only if the app was opened by its icon */
+  window.va('beforeSend', e => load('count', true) ? {...e, url: location.origin + (isInstalled() ? '/installed' : '/')} : null);
+  document.head.append(make('script', {src: '/_vercel/insights/script.js', defer: true}));
+}
+
+/* ---------- Contact. The address is put together here so that robots that copy addresses from pages do not find it ---------- */
+const MAIL = ['arthursmello+speakstill', 'gmail.com'].join('@');
+$('mail').href = 'mailto:' + MAIL + '?subject=SpeakStill'; $('mailText').textContent = MAIL;
+
 /* ---------- Erase everything ---------- */
 $('wipe').onclick = () => askTwice($('wipe'), t('confirmWipe'), async () => {
   hush(); stopAlert(); preparing?.abort();
@@ -908,11 +932,11 @@ window.onNativeBack = () => {
 function renderAll() {
   translatePage(); $('lang').value = lang; hideUndo(); drawCall(); setPhase(now.phase, now.text);
   fillTagSelect($('newPhraseTag'), $('newPhraseTag').value || 'talk');
-  drawDeviceVoices(); drawExternalVoices(); foldKey(false); setStatus(''); $('copyStatus').textContent = ''; drawRate();
+  drawSource(); drawDeviceVoices(); drawExternalVoices(); foldKey(false); setStatus(''); $('copyStatus').textContent = ''; drawRate();
   drawPhrases(); drawRecent(); fitField(); drawInstall(); $('useKey').hidden = $('replace').hidden = true;
 }
 for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme', ''], ['model', 'eleven_flash_v2_5']]) $(id).value = load(id, d);
-$('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true);
+$('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true); $('count').checked = load('count', true);
 $('text').value = load('draft', '');
 renderAll(); openTab('phrases');
 openDatabase().then(tidy).catch(() => {});
