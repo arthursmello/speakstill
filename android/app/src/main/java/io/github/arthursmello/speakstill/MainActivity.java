@@ -183,7 +183,7 @@ public class MainActivity extends Activity {
             try (OutputStream o = getContentResolver().openOutputStream(uri)) { copy(f, o); }
             return true;
         } catch (Exception e) {
-            android.util.Log.e("SpeakStill", "save " + f.getName() + " " + f.length(), e);
+            android.util.Log.e("SpeakStill", "save, bytes: " + f.length(), e);
             try { if (uri != null) getContentResolver().delete(uri, null, null); } catch (RuntimeException ignored) {}
             return false;
         }
