@@ -64,8 +64,10 @@ function setLang(next) {
 
 /* ---------- Audio database ---------- */
 const done = r => new Promise((ok, bad) => { r.onsuccess = () => ok(r.result); r.onerror = () => bad(r.error) });
-const database = new Promise((ok, bad) => {
-  setTimeout(() => bad(new Error('database timeout')), 4000); /* speech must never wait forever */
+let opening = null, slow = false;
+/* If the phone takes long to open it, or closes it later, the app keeps trying instead of losing the recordings */
+const openDatabase = () => opening ||= new Promise((ok, bad) => {
+  const fail = e => { opening = null; bad(e) };
   try {
     const r = indexedDB.open('speakstill', 1);
     r.onupgradeneeded = () => {
@@ -73,13 +75,21 @@ const database = new Promise((ok, bad) => {
       for (const n of ['recordings', 'cache']) if (missing(n)) r.result.createObjectStore(n);
       if (missing('usage')) r.result.createObjectStore('usage').createIndex('time', 'time');
     };
-    r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result) };
-    r.onerror = () => bad(r.error);
-  } catch (e) { bad(e) }
+    r.onsuccess = () => { slow = false; r.result.onclose = () => { opening = null }; r.result.onversionchange = () => { r.result.close(); opening = null }; ok(r.result) };
+    r.onerror = () => fail(r.error);
+  } catch (e) { fail(e) }
 });
-database.catch(() => {});
+/* Speech must never wait forever: 4 seconds the first time and, while it is still opening, almost nothing */
+function databaseSoon(limit = slow ? 300 : 4000) {
+  return new Promise((ok, bad) => {
+    const timer = setTimeout(() => { slow = true; bad(new Error('database timeout')) }, limit);
+    openDatabase().then(ok, bad).finally(() => clearTimeout(timer));
+  });
+}
 async function db(stores, mode, fn) {
-  const tx = (await database).transaction(stores, mode);
+  let tx;
+  try { tx = (await databaseSoon()).transaction(stores, mode) }
+  catch (e) { if (e.name !== 'InvalidStateError') throw e; opening = null; tx = (await databaseSoon()).transaction(stores, mode) } /* it was closed by the phone */
   const end = new Promise((ok, bad) => { tx.oncomplete = ok; tx.onerror = tx.onabort = () => bad(tx.error || new Error('database')) });
   end.catch(() => {});
   const v = await fn(...[].concat(stores).map(s => tx.objectStore(s))); await end; return v;
@@ -708,7 +718,7 @@ $('lang').onchange = () => setLang($('lang').value);
 const toDataUrl = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(b) });
 $('exportCopy').onclick = async () => {
   try {
-    await readRecordings(); const recs = [];
+    await databaseSoon(20000); await readRecordings(); const recs = [];
     for (const id of recordings.keys()) if (phrases.some(p => p.id === id)) { const r = await getRecording(id); recs.push({id, text: r.text, audio: await toDataUrl(r.blob)}) }
     const data = {app: 'speakstill', version: 1, phrases, tags, recordings: recs, settings: Object.fromEntries(['rate', 'theme', 'size'].map(k => [k, load(k, null)]))};
     await downloadFile(new File([JSON.stringify(data)], 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}));
@@ -785,6 +795,6 @@ for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme'
 $('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true);
 $('text').value = load('draft', '');
 renderAll(); openTab('phrases');
-tidy().catch(() => {});
+openDatabase().then(tidy).catch(() => {});
 try { navigator.storage?.persist?.().catch(() => {}) } catch (e) {}
 if (!window.nativeApp && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
