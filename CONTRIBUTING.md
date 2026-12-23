@@ -44,5 +44,6 @@ Before opening a pull request:
 - Do not add tracking, ads or libraries loaded from other sites.
 - Raise the number of `CACHE` in `sw.js`, or phones will keep the old version.
 - Never include API keys.
+- Do not loosen the Content-Security-Policy in `index.html`, and do not build HTML from text (`innerHTML`).
 
 By contributing, you agree that your work is published under GPL-3.0.

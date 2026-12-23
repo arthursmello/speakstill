@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<!-- The page may only run its own files and talk to ElevenLabs. Do not loosen this without a good reason -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.elevenlabs.io; media-src 'self' blob: data:; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SpeakStill: free text-to-speech app for people who cannot speak</title>
 <meta name="description" content="Free, open-source AAC app. Type or tap a phrase and your phone says it out loud. Made for ALS/MND, stroke, aphasia and other causes of speech loss. Works offline, no account.">
@@ -11,11 +14,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
-<script>
-/* Before the first paint, so the screen does not flash */
-try{const r=document.documentElement,g=k=>JSON.parse(localStorage.getItem('ss_'+k));
-  if(g('theme'))r.dataset.theme=g('theme'); if(g('size'))r.dataset.size=g('size')}catch(e){}
-</script>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -140,7 +139,7 @@ try{const r=document.documentElement,g=k=>JSON.parse(localStorage.getItem('ss_'+
     <p id="copyStatus" role="status"></p>
     <button id="replace" hidden></button>
   </div>
-  <p class="muted" style="text-align:center;padding:8px"><a href="https://github.com/arthursmello/speakstill" style="color:inherit" data-t="about"></a></p>
+  <p class="muted about"><a href="https://github.com/arthursmello/speakstill" data-t="about"></a></p>
 </section>
 </main>
 

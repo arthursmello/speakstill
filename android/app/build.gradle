@@ -33,7 +33,7 @@ android {
 
 /* The app shows the same files as the website */
 def copyWeb = tasks.register('copyWeb', Copy) {
-    from(rootDir.parentFile) { include 'index.html', 'style.css', 'i18n.js', 'native.js', 'app.js', 'icon-*.png' }
+    from(rootDir.parentFile) { include 'index.html', 'style.css', 'theme.js', 'i18n.js', 'native.js', 'app.js', 'icon-*.png' }
     into web
 }
 tasks.named('preBuild') { dependsOn copyWeb }

@@ -22,6 +22,8 @@ h2{font-size:1.1rem}
 .danger{color:var(--warn);border-color:var(--warn)}
 .confirm{background:var(--warn);color:var(--bg)}
 .muted{color:var(--mut);font-size:.9rem}
+.about{text-align:center;padding:8px}
+.about a{color:inherit}
 
 /* Fixed top */
 #top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:2px solid var(--line);padding-top:env(safe-area-inset-top)}
