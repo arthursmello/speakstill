@@ -1,10 +1,12 @@
 """Opens the app on an emulator and checks what only the Android app does."""
 import json, subprocess, sys, time, urllib.request, websocket
 OUT, PKG = sys.argv[1], 'io.github.arthursmello.speakstill.test'
-log = open(OUT + '/test.txt', 'w'); bad = []
+log = open(OUT + '/test.txt', 'w'); bad = []; info = []
 def sh(c): return subprocess.run(['adb', 'shell', c], capture_output=True, text=True).stdout
 def say(*a): print(*a, flush=True); print(*a, file=log, flush=True)
-def ok(name, v, info=''): say('ok  ' if v else 'FAIL', name, info); v or bad.append(name)
+def ok(name, v, note=''):
+    say('ok  ' if v else 'FAIL', name, note)
+    if not v: bad.append(name); info.append(name + ': ' + str(note).replace('\n', ' ')[:300])
 def shot(n): open(f'{OUT}/{n}.png', 'wb').write(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)
 def connect():
     for _ in range(40):
@@ -37,8 +39,12 @@ try:
     js("$('text').value='Good morning everyone';$('send').click()"); time.sleep(5)
     ok('phone voice file', js("sendFile && sendFile.size > 20000 && sendFile.type==='audio/wav'"), js("(sendFile?.size)+' '+$('sendStatus').textContent"))
     js("$('download').click()"); time.sleep(2); ok('saved', 'good-morning-everyone.wav' in sh('ls -l /sdcard/Download'), sh('ls -l /sdcard/Download') + js("$('sendStatus').textContent"))
-    js("$('sendDialog').open||openSend('Good morning everyone')"); time.sleep(3); js("$('share').click()"); time.sleep(4); top = sh('dumpsys activity activities | grep -i resumed'); ok('share screen', 'hooser' in top or 'esolver' in top, top); shot('3-share')
-    sh('input keyevent BACK'); time.sleep(2); js("document.querySelector('dialog[open]')?.close()")
+    js("$('sendDialog').open||openSend('Good morning everyone')"); time.sleep(3); js("$('share').click()")
+    for _ in range(25):
+        time.sleep(1); top = sh('dumpsys activity activities | grep -i resumed')
+        if 'hooser' in top or 'esolver' in top: break
+    time.sleep(2); ok('share screen', 'hooser' in top or 'esolver' in top, top + str(js("$('sendStatus').textContent"))); shot('3-share')
+    sh('input keyevent BACK'); time.sleep(2); start(); time.sleep(1); js("document.querySelector('dialog[open]')?.close()")
     for i in range(5):
         js("$('copyStatus').textContent='';$('exportCopy').click()")
         for _ in range(12):
@@ -60,5 +66,5 @@ try:
 except Exception as e: ok('test run', False, repr(e)); shot('error')
 open(OUT + '/logcat.txt', 'w').write(subprocess.run('adb logcat -d | grep -iE "speakstill|chromium|AndroidRuntime|TextToSpeech" | tail -200', shell=True, capture_output=True, text=True).stdout)
 say('failed:', bad)
-if bad: print('::error::Failed on the emulator: ' + ', '.join(bad) + '%0A' + subprocess.run('adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |E SpeakStill|DeadObject" | grep -A14 -E "FATAL|SpeakStill|DeadObj" | cut -c32-230 | head -45', shell=True, capture_output=True, text=True).stdout[-3800:].replace('\n', '%0A'))
+if bad: print('::error::Failed on the emulator: ' + ', '.join(bad) + '%0A' + '%0A'.join(info) + '%0A' + subprocess.run('adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |E SpeakStill|CONSOLE|DeadObject" | grep -A14 -E "FATAL|SpeakStill|DeadObj|CONSOLE" | cut -c32-230 | head -45', shell=True, capture_output=True, text=True).stdout[-3800:].replace('\n', '%0A'))
 sys.exit(bool(bad))

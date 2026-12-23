@@ -196,7 +196,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface public void startAlarm(String title, String stop) {
             runOnUiThread(() -> {
                 keepScreenOn(true);
-                startForegroundService(new Intent(MainActivity.this, AlarmService.class).putExtra("title", title).putExtra("stop", stop));
+                try { startForegroundService(new Intent(MainActivity.this, AlarmService.class).putExtra("title", title).putExtra("stop", stop)); }
+                catch (IllegalStateException e) { /* Android does not allow it while the app is in the background */
+                    android.util.Log.e("SpeakStill", "call", e);
+                    keepScreenOn(false);
+                    tell("alarmStopped", "");
+                }
             });
         }
         @JavascriptInterface public void stopAlarm() { runOnUiThread(() -> { keepScreenOn(false); stopService(new Intent(MainActivity.this, AlarmService.class)); }); }
@@ -222,7 +227,7 @@ public class MainActivity extends Activity {
                 i.setClipData(ClipData.newRawUri(null, uri));
                 startActivity(Intent.createChooser(i, null));
                 return true;
-            } catch (RuntimeException e) { return false; }
+            } catch (RuntimeException e) { android.util.Log.e("SpeakStill", "share", e); return false; }
         }
 
         @JavascriptInterface public void dark(boolean dark) {
