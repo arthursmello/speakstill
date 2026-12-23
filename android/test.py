@@ -1,0 +1,56 @@
+"""Opens the app on an emulator and checks what only the Android app does."""
+import json, subprocess, sys, time, urllib.request, websocket
+OUT, PKG = sys.argv[1], 'io.github.arthursmello.speakstill.test'
+log = open(OUT + '/test.txt', 'w'); bad = []
+def sh(c): return subprocess.run(['adb', 'shell', c], capture_output=True, text=True).stdout
+def say(*a): print(*a, flush=True); print(*a, file=log, flush=True)
+def ok(name, v, info=''): say('ok  ' if v else 'FAIL', name, info); v or bad.append(name)
+def shot(n): open(f'{OUT}/{n}.png', 'wb').write(subprocess.run(['adb', 'exec-out', 'screencap', '-p'], capture_output=True).stdout)
+def connect():
+    for _ in range(40):
+        try:
+            pid = sh('pidof ' + PKG).strip(); subprocess.run(['adb', 'forward', 'tcp:9222', 'localabstract:webview_devtools_remote_' + pid], capture_output=True)
+            u = [x for x in json.load(urllib.request.urlopen('http://localhost:9222/json', timeout=5)) if 'index.html' in x['url']][0]
+            return websocket.create_connection(u['webSocketDebuggerUrl'], suppress_origin=True, timeout=60)
+        except Exception as e: err = e; time.sleep(1.5)
+    raise err
+n = 0
+def js(code):
+    global n; n += 1
+    ws.send(json.dumps({'id': n, 'method': 'Runtime.evaluate', 'params': {'expression': code, 'awaitPromise': True, 'returnByValue': True, 'userGesture': True}}))
+    while True:
+        r = json.loads(ws.recv())
+        if r.get('id') == n:
+            r = r['result']; return 'EXCEPTION ' + str(r['exceptionDetails'].get('exception', {}).get('description')) if 'exceptionDetails' in r else r['result'].get('value')
+start = lambda: sh(f'am start -W -n {PKG}/io.github.arthursmello.speakstill.MainActivity')
+alarm = lambda: 'usage=USAGE_ALARM' in sh("dumpsys audio | grep 'state:started'")
+try:
+    subprocess.run(['adb', 'install', '-r', OUT + '/speakstill-test.apk'], check=True); subprocess.run(['adb', 'logcat', '-c']); start(); ws = connect(); time.sleep(4)
+    shot('1-first'); sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS'); sh('input keyevent BACK'); time.sleep(1); start(); time.sleep(2); shot('2-home')
+    ok('app loaded', js("!!window.nativeApp && document.querySelectorAll('.phrase').length") == 15); ok('webview', True, js('navigator.userAgent'))
+    for _ in range(20):
+        v = js('speechSynthesis.getVoices().length')
+        if v: break
+        time.sleep(1)
+    ok('phone voices', v, v); say(js("JSON.stringify(deviceVoices().slice(0,3))"))
+    js("speakNow('Good morning')"); ok('speaking', js('now.phase') == 'speaking'); time.sleep(6); ok('ends', js('now.phase') == '', js("now.phase+'|'+document.getElementById('notice').textContent"))
+    js("$('text').value='Good morning everyone';$('send').click()"); time.sleep(5)
+    ok('phone voice file', js("sendFile && sendFile.size > 20000 && sendFile.type==='audio/wav'"), js("(sendFile?.size)+' '+$('sendStatus').textContent"))
+    js("$('download').click()"); time.sleep(2); ok('saved', 'good-morning-everyone.wav' in sh('ls -l /sdcard/Download'), sh('ls -l /sdcard/Download') + js("$('sendStatus').textContent"))
+    js("$('sendDialog').open||openSend('Good morning everyone')"); time.sleep(3); js("$('share').click()"); time.sleep(4); top = sh('dumpsys activity activities | grep -i resumed'); ok('share screen', 'hooser' in top or 'esolver' in top, top); shot('3-share')
+    sh('input keyevent BACK'); time.sleep(2); js("document.querySelector('dialog[open]')?.close()")
+    js("$('exportCopy').click()"); time.sleep(2); ok('backup', '.json' in sh('ls /sdcard/Download'), js("$('copyStatus').textContent"))
+    sh('cmd media_session volume --stream 4 --set 1'); sh('cmd audio set-ringer-mode SILENT')
+    before = sh('cmd media_session volume --stream 4 --get'); js("$('call').click()"); time.sleep(3); ok('alarm rings', alarm() and js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('alarm volume', 'is 7' in vol, vol.strip()[-60:]); shot('4-call')
+    sh('input keyevent SLEEP'); time.sleep(8); ok('rings with screen off', alarm()); sh('input keyevent WAKEUP'); sh('wm dismiss-keyguard'); time.sleep(1)
+    sh('input keyevent HOME'); time.sleep(3); ok('rings in background', alarm()); sh('cmd statusbar expand-notifications'); time.sleep(2); shot('5-notification'); sh('cmd statusbar collapse')
+    start(); time.sleep(2); js("$('call').click()"); time.sleep(2); ok('alarm stops', not alarm() and not js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('volume comes back', 'is 1' in vol, vol.strip()[-60:])
+    js("$('call').click()"); time.sleep(2); sh(f'am startservice -n {PKG}/io.github.arthursmello.speakstill.AlarmService -a stop'); subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); sh(f'am startservice -n {PKG}/io.github.arthursmello.speakstill.AlarmService -a stop'); time.sleep(2)
+    ws = connect(); ok('stop from notification', js('ringing === null') and not alarm(), js("$('call').textContent"))
+    js("openTab('settings')"); time.sleep(1); shot('6-settings'); sh('input keyevent BACK'); time.sleep(1); ok('back button', js("!$('tab-phrases').hidden"))
+    js("addPhrase('My own phrase')"); time.sleep(3); sh('am force-stop ' + PKG); start(); ws = connect(); time.sleep(2); ok('phrases kept', js("phrases.some(p=>p.text==='My own phrase')"))
+    r = js("fetch('https://api.elevenlabs.io/v1/voices',{headers:{'xi-api-key':'none'}}).then(r=>r.status,e=>String(e))"); ok('ElevenLabs reachable', r in (400, 401), r)
+    js("$('theme').value='dark';$('theme').onchange()"); time.sleep(1); sh('input tap 400 200'); time.sleep(3); shot('7-dark-keyboard')
+except Exception as e: ok('test run', False, repr(e)); shot('error')
+open(OUT + '/logcat.txt', 'w').write(subprocess.run('adb logcat -d | grep -iE "speakstill|chromium|AndroidRuntime|TextToSpeech" | tail -200', shell=True, capture_output=True, text=True).stdout)
+say('failed:', bad); sys.exit(bool(bad))

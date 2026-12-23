@@ -24,7 +24,8 @@ function deviceLang() {
   return 'en';
 }
 let lang = I18N[load('lang', '')] ? load('lang', '') : deviceLang();
-const t = (k, v = {}) => (I18N[lang][k] ?? I18N.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? '');
+/* In the Android app, a text can have its own version, with "App" at the end of the name */
+const t = (k, v = {}) => ((window.nativeApp && I18N[lang][k + 'App']) || I18N[lang][k] ?? I18N.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? '');
 const speechLang = () => (navigator.languages || []).find(l => l.length > 2 && l.toLowerCase().startsWith(lang)) || I18N[lang].speech;
 function translatePage() {
   document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : lang;
@@ -296,7 +297,7 @@ function alertSound() {
   }
   return new Blob([d], {type: 'audio/wav'});
 }
-const siren = new Audio(); siren.loop = true;
+const siren = window.nativeApp?.siren || new Audio(); siren.loop = true;
 let ringing = null;
 const drawCall = () => { $('call').classList.toggle('on', !!ringing); $('call').textContent = t(ringing ? 'stopCall' : 'call') };
 const mediaKeys = fn => { if ('mediaSession' in navigator) for (const a of ['pause', 'stop']) try { navigator.mediaSession.setActionHandler(a, fn) } catch (e) {} };
@@ -318,6 +319,10 @@ $('call').onclick = async () => {
   try { await siren.play() } catch (e) { if (ringing && e.name !== 'AbortError') notify(t('callBlocked')) }
 };
 document.addEventListener('visibilitychange', keepScreenOn);
+if (window.nativeApp) {
+  nativeApp.onAlarmStopped = stopAlert;
+  if (siren.ringing()) ringing = {since: 0, screen: null, timer: 0}; /* the app was closed and opened again while it rang */
+}
 
 /* ---------- Full screen ---------- */
 function showBig(text) {
@@ -342,7 +347,10 @@ $('closeBig').onclick = () => $('big').close();
 let sendFile = null, sendText = '', sendTurn = 0;
 async function findAudio(text) {
   const p = phraseWithRecording(text), rec = p && await getRecording(p.id); if (rec) return rec.blob;
-  if (!externalReady()) throw new Error(t('noDeviceFile'));
+  if (!externalReady()) {
+    if (window.nativeApp) return nativeApp.speechFile(text, speechLang(), $('deviceVoice').value, Number($('rate').value)).catch(() => { throw new Error(t('voiceFailed')) });
+    throw new Error(t('noDeviceFile'));
+  }
   const saved = await getCached(cacheKey(text)); if (saved) return saved;
   const c = new AbortController(), limit = setTimeout(() => c.abort(), 20000);
   try { return await generate(text, c.signal) }
@@ -371,6 +379,7 @@ async function openSend(text) {
 }
 function sent() { remember(sendText); if ($('text').value.trim() === sendText) emptyText() }
 function downloadFile(f) {
+  if (window.nativeApp) return nativeApp.save(f);
   const u = URL.createObjectURL(f), a = make('a', {href: u, download: f.name});
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 60000);
 }
@@ -381,7 +390,10 @@ $('share').onclick = async () => {
   try { await navigator.share({files: [sendFile]}); sent(); $('sendDialog').close() }
   catch (e) { if (e.name !== 'AbortError') $('sendStatus').textContent = t('shareFailed') }
 };
-$('download').onclick = () => { downloadFile(sendFile); sent(); $('sendStatus').textContent = t('downloaded', {x: sendFile.name}) };
+$('download').onclick = async () => {
+  try { await downloadFile(sendFile); sent(); $('sendStatus').textContent = t('downloaded', {x: sendFile.name}) }
+  catch (e) { $('sendStatus').textContent = t('noSave') }
+};
 
 /* ---------- Undo and confirm ---------- */
 let undoAction = null, undoTimer = 0;
@@ -676,7 +688,7 @@ $('exportCopy').onclick = async () => {
     await readRecordings(); const recs = [];
     for (const id of recordings.keys()) if (phrases.some(p => p.id === id)) { const r = await getRecording(id); recs.push({id, text: r.text, audio: await toDataUrl(r.blob)}) }
     const data = {app: 'speakstill', version: 1, phrases, tags, recordings: recs, settings: Object.fromEntries(['rate', 'theme', 'size'].map(k => [k, load(k, null)]))};
-    downloadFile(new File([JSON.stringify(data)], 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}));
+    await downloadFile(new File([JSON.stringify(data)], 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}));
     $('copyStatus').textContent = t('copySaved', {n: phrases.length, r: recs.length});
   } catch (e) { $('copyStatus').textContent = t('copyFailed') }
 };
@@ -731,6 +743,14 @@ $('copyFile').onchange = async () => {
   } catch (e) { $('copyStatus').textContent = t('restoreFailed') }
 };
 
+/* ---------- Back button of Android. Returns false when there is nothing left to close ---------- */
+window.onNativeBack = () => {
+  const d = [...all('dialog[open]')].pop(); if (d) { d.close(); return true }
+  if (!$('editor').hidden) { setEditing(false); return true }
+  if ($('tab-phrases').hidden) { openTab('phrases'); return true }
+  return false;
+};
+
 /* ---------- Start ---------- */
 function renderAll() {
   translatePage(); $('lang').value = lang; hideUndo(); drawCall(); setPhase(now.phase, now.text);
@@ -744,4 +764,4 @@ $('text').value = load('draft', '');
 renderAll(); openTab('phrases');
 tidy().catch(() => {});
 try { navigator.storage?.persist?.().catch(() => {}) } catch (e) {}
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if (!window.nativeApp && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

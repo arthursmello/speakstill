@@ -1,0 +1,41 @@
+plugins { id 'com.android.application' }
+
+def web = layout.buildDirectory.dir('web')
+def run = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
+def signed = System.getenv('KEYSTORE_FILE')
+
+android {
+    namespace 'io.github.arthursmello.speakstill'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'io.github.arthursmello.speakstill'
+        minSdk 26
+        targetSdk 36
+        versionCode run
+        versionName "1.0.$run"
+    }
+    signingConfigs {
+        if (signed) release {
+            storeFile file(signed)
+            storePassword System.getenv('KEYSTORE_PASSWORD')
+            keyAlias System.getenv('KEY_ALIAS') ?: 'speakstill'
+            keyPassword System.getenv('KEYSTORE_PASSWORD')
+        }
+    }
+    buildTypes {
+        /* The test app has its own name and data, so it can live next to the real one */
+        debug { applicationIdSuffix '.test'; resValue 'string', 'app_name', 'SpeakStill Test' }
+        release { resValue 'string', 'app_name', 'SpeakStill'; if (signed) signingConfig signingConfigs.release }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+    sourceSets.main.assets.srcDirs = [web]
+}
+
+/* The app shows the same files as the website */
+def copyWeb = tasks.register('copyWeb', Copy) {
+    from(rootDir.parentFile) { include 'index.html', 'style.css', 'i18n.js', 'native.js', 'app.js', 'icon-*.png' }
+    into web
+}
+tasks.named('preBuild') { dependsOn copyWeb }
+
+dependencies { implementation 'androidx.core:core:1.15.0' }

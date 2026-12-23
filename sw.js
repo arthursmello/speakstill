@@ -1,8 +1,8 @@
 // Opens from the saved copy. When this file changes, the new version is saved in the background and used on the next launch.
 // All files of a version are saved together, so the app never mixes versions.
 // Raise the number in CACHE on every release.
-const CACHE = 'speakstill-app-v3';
-const FILES = ['./', 'style.css', 'i18n.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'speakstill-app-v4';
+const FILES = ['./', 'style.css', 'i18n.js', 'native.js', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => e.waitUntil(
   caches.open(CACHE)
