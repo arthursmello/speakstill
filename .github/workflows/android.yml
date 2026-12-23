@@ -1,7 +1,7 @@
 name: Android app
 on:
   push:
-    branches: [main, android]
+    branches: [main]
     paths: ['android/**', '.github/workflows/android.yml', 'index.html', 'style.css', '*.js', 'icon-*.png']
   workflow_dispatch:
 permissions:
@@ -34,11 +34,6 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
           script: python3 android/test.py out
-      - name: Keep the results
-        if: always() && github.ref == 'refs/heads/android'
-        run: |
-          mkdir r && cp out/* r/ && cd r && rm -f *.apk && git init -q -b ci-output && git add . && git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -qm results
-          git push -qf https://x-access-token:$GH_TOKEN@github.com/${{ github.repository }} ci-output
       - name: Publish the test app
         run: |
           gh release view android-test >/dev/null 2>&1 || gh release create android-test --prerelease --target ${{ github.sha }} --title "Android test app" --notes "For testing only. It has its own name and data. Each test version must be uninstalled before installing the next one, so save a backup first."
