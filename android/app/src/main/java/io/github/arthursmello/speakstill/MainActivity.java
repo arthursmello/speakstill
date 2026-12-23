@@ -134,8 +134,14 @@ public class MainActivity extends Activity {
         catch (ActivityNotFoundException e) { picking = null; return false; }
     }
 
+    /* The address comes from another app. It must not point to the private files of this one */
+    private boolean isFromOutside(Uri uri) {
+        return uri != null && "content".equals(uri.getScheme()) && uri.getAuthority() != null && !uri.getAuthority().startsWith(getPackageName());
+    }
+
     @Override protected void onActivityResult(int code, int result, Intent data) {
         Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+        if (!isFromOutside(uri)) uri = null;
         if (code == PICK && picking != null) { picking.onReceiveValue(uri == null ? null : new Uri[]{uri}); picking = null; }
         if (code == SAVE && saving != null) {
             boolean ok = uri != null;
