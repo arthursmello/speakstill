@@ -607,10 +607,32 @@ function foldKey(open) {
   $('connect').textContent = t(has ? 'refresh' : 'connect'); $('apiKey').placeholder = has ? t('keyReplace') : '';
 }
 $('keyOptions').onclick = () => foldKey($('keyBlock').hidden);
+/* ElevenLabs writes languages as "pt", "pt-BR" or "Portuguese". Here they all become "pt" */
+const LANG_CODES = 'ar bg cs da de el en es fi fil fr he hi hr hu id it ja ko ms nl no pl pt ro ru sk sv ta tr uk vi zh'.split(' ');
+const langName = (code, inLang) => { try { return new Intl.DisplayNames([inLang], {type: 'language'}).of(code) } catch (e) { return code } };
+function langCode(s) {
+  s = String(s || '').trim().toLowerCase(); if (!s) return '';
+  if (/^[a-z]{2,3}([-_].*)?$/.test(s)) return s.split(/[-_]/)[0].replace(/^cmn$/, 'zh').replace(/^nb$/, 'no');
+  return LANG_CODES.find(c => { const n = langName(c, 'en').toLowerCase(); return s === n || s.startsWith(n + ' ') }) || (/chinese|mandarin/.test(s) ? 'zh' : '');
+}
+/* The first language is the voice's own. The others are those ElevenLabs has checked for that voice */
+const voiceLangs = v => [...new Set([v.labels?.language, ...(v.verified_languages || []).map(x => x.language || x.locale)].map(langCode).filter(Boolean))];
+let askedLangs = false;
 function drawExternalVoices() {
-  const list = load('extVoices', []);
+  const every = load('extVoices', []);
+  /* Lists saved by older versions have no languages: fetch them once */
+  if (every.some(v => !v.langs) && !askedLangs && load('apiKey', '')) { askedLangs = true; findVoices().catch(() => {}) }
+  const count = {}; for (const v of every) for (const c of v.langs || []) count[c] = (count[c] || 0) + 1;
+  const codes = Object.keys(count).sort((a, b) => (b === lang) - (a === lang) || langName(a, lang).localeCompare(langName(b, lang), lang));
+  let only = load('voiceLang', null) ?? (count[lang] ? lang : ''); if (!count[only]) only = '';
+  $('voiceLangBox').hidden = !codes.length;
+  $('voiceLang').replaceChildren(new Option(t('allLangs') + ' (' + every.length + ')', ''), ...codes.map(c => new Option(langName(c, lang) + ' (' + count[c] + ')', c)));
+  $('voiceLang').value = only;
+  /* Cloned voices and the one in use always stay on the list */
+  const list = every.filter(v => !only || v.own || v.id === load('extVoice', '') || v.langs?.includes(only))
+    .sort((a, b) => !!b.own - !!a.own || (only ? (b.langs?.[0] === only) - (a.langs?.[0] === only) : 0));
   $('extBlock').hidden = !load('apiKey', '') || !list.length;
-  $('extVoice').replaceChildren(...list.map(v => new Option(v.name + ' (' + t(v.kind) + ')', v.id)));
+  $('extVoice').replaceChildren(...list.map(v => new Option(v.name + ' (' + [t(v.kind), v.langs?.[0] && langName(v.langs[0], lang)].filter(Boolean).join(', ') + ')', v.id)));
   if (!list.length) return;
   if (!list.some(v => v.id === load('extVoice', ''))) save('extVoice', (list.find(v => v.own) || list[0]).id);
   $('extVoice').value = load('extVoice', '');
@@ -626,7 +648,7 @@ async function listVoices(type) {
 /* 'community' is the public library, which ElevenLabs refuses through the API on the free plan */
 async function findVoices() {
   const kinds = {cloned: 'cloned', professional: 'cloned', generated: 'created'}, out = [], seen = new Set();
-  const add = (vs, f) => { for (const v of vs) if (!seen.has(v.voice_id)) { seen.add(v.voice_id); out.push({id: v.voice_id, name: v.name, ...f(v)}) } };
+  const add = (vs, f) => { for (const v of vs) if (!seen.has(v.voice_id)) { seen.add(v.voice_id); out.push({id: v.voice_id, name: v.name, langs: voiceLangs(v), ...f(v)}) } };
   const mine = await listVoices('non-community'), standard = await listVoices('default');
   add(mine.filter(v => v.category !== 'premade'), v => ({kind: kinds[v.category] || 'created', own: true}));
   add([...mine, ...standard], () => ({kind: 'standard', own: false}));
@@ -652,6 +674,7 @@ $('forget').onclick = () => askTwice($('forget'), t('confirmForget'), () => {
   save('apiKey', ''); save('extVoices', []); save('source', 'device'); $('source').value = 'device'; drawExternalVoices(); foldKey(false); setStatus(t('forgotten'));
 });
 $('source').onchange = () => { save('source', $('source').value); setStatus($('source').value === 'eleven' && !externalReady() ? t('connectBelow') : '') };
+$('voiceLang').onchange = () => { save('voiceLang', $('voiceLang').value); drawExternalVoices() };
 $('extVoice').onchange = () => save('extVoice', $('extVoice').value);
 $('model').onchange = () => save('model', $('model').value);
 $('test').onclick = () => say(t('testText'));

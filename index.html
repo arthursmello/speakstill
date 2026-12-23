@@ -101,6 +101,11 @@ try{const r=document.documentElement,g=k=>JSON.parse(localStorage.getItem('ss_'+
       <button id="forget" class="danger" data-t="forgetKey"></button>
     </div>
     <div id="extBlock" class="stack" hidden>
+      <div id="voiceLangBox" class="stack" hidden>
+        <label for="voiceLang" data-t="voiceLang"></label>
+        <select id="voiceLang"></select>
+        <p class="muted" data-t="voiceLangHelp"></p>
+      </div>
       <label for="extVoice" data-t="extVoice"></label>
       <select id="extVoice"></select>
       <label for="model" data-t="model"></label>
