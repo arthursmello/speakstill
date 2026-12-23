@@ -7,6 +7,7 @@ const all = q => document.querySelectorAll(q);
 /* ---------- Small helpers ---------- */
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem('ss_' + k)) ?? d } catch (e) { return d } };
 const save = (k, v) => { try { localStorage.setItem('ss_' + k, JSON.stringify(v)) } catch (e) { notify(t('noSave')) } };
+const loadList = k => { const v = load(k, []); return Array.isArray(v) ? v : [] };
 const newId = () => self.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2);
 /* Compares texts ignoring case, accents and punctuation. Emoji-only texts are compared as they are. */
 const norm = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim() || s.trim();
@@ -44,7 +45,7 @@ if (!Array.isArray(tags)) tags = DEFAULT_TAGS.map(([id, emoji, color]) => ({id, 
 let phrases = load('phrases', null);
 if (!Array.isArray(phrases)) phrases = Object.entries(DEFAULT_PHRASES).flatMap(([tag, ks]) => ks.map(k => ({id: newId(), text: I18N[lang].phraseSet[k], tag, k})));
 save('tags', tags); save('phrases', phrases);
-let trashed = load('trashed', []), recent = load('recent', []), filter = load('filter', '');
+let trashed = loadList('trashed'), recent = loadList('recent'), filter = load('filter', '');
 const tagOf = id => tags.find(x => x.id === id);
 const tagLabel = x => (x.emoji + ' ' + x.name).trim();
 const guessTag = s => tagOf(hint(s)?.[2] || 'talk')?.id || '';
@@ -117,6 +118,14 @@ async function putCached(k, blob) {
     for (const old of await done(u.index('time').getAllKeys(null, n - 300))) { c.delete(old); u.delete(old) }
   });
 }
+/* The key of each saved audio contains its sentence. Only those of saved phrases stay */
+async function forgetSpoken() {
+  const keep = new Set(phrases.map(p => p.text.trim()));
+  await db(['cache', 'usage'], 'readwrite', async (c, u) => {
+    for (const k of await done(c.getAllKeys())) if (!keep.has(k.split('|').slice(3).join('|'))) { c.delete(k); u.delete(k) }
+  });
+}
+const clearStores = (...names) => db(names, 'readwrite', (...stores) => { for (const s of stores) s.clear() });
 async function tidy() {
   await readRecordings();
   const limit = Date.now() - 30 * 864e5;
@@ -144,9 +153,10 @@ function setPhase(phase, text = '') {
     b.classList.toggle('loading', me && phase === 'loading'); b.classList.toggle('speaking', me && phase === 'speaking');
   }
 }
+let keyOnTest = ''; /* a new key is kept only after ElevenLabs accepts it */
 async function callApi(path, options = {}) {
   let r;
-  try { r = await fetch(API + path, {...options, headers: {'xi-api-key': load('apiKey', ''), ...(options.headers || {})}}) }
+  try { r = await fetch(API + path, {cache: 'no-store', credentials: 'omit', ...options, headers: {'xi-api-key': keyOnTest || load('apiKey', ''), ...(options.headers || {})}}) }
   catch (e) { if (e.name === 'AbortError') throw e; throw new Error(t('offline')) }
   if (r.ok) return r;
   let d = {}; try { d = (await r.json()).detail || {} } catch (e) {}
@@ -157,15 +167,20 @@ async function callApi(path, options = {}) {
   if (r.status === 402) throw Object.assign(new Error(t('needsPlan')), {paidVoice: /library/i.test(msg)});
   throw Object.assign(new Error(t('apiError', {n: r.status, x: msg})), {badModel: /model/i.test(code + msg) && [400, 404, 422].includes(r.status)});
 }
+/* Longer texts, usually pasted by mistake, would spend many credits at once */
+const PAID_LIMIT = 2000;
 async function generate(text, signal) {
+  if (text.length > PAID_LIMIT) throw new Error(t('tooLong', {n: PAID_LIMIT}));
   const voice = load('extVoice', ''), model = modelNow(), key = cacheKey(text);
   try {
     const r = await callApi('/v1/text-to-speech/' + encodeURIComponent(voice) + '?output_format=mp3_44100_64',
       {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({text, model_id: model, language_code: lang}), signal});
-    const blob = await r.blob(); putCached(key, blob).catch(() => {}); return blob;
+    const blob = await r.blob();
+    if (!blob.size || !/^(audio\/|application\/octet-stream)/.test(blob.type)) throw new Error(t('apiError', {n: r.status, x: ''}));
+    putCached(key, blob).catch(() => {}); return blob;
   } catch (e) {
     if (e.badModel && model !== 'eleven_flash_v2_5') { save('model', 'eleven_flash_v2_5'); $('model').value = 'eleven_flash_v2_5'; return generate(text, signal) }
-    if (e.paidVoice) { save('extVoices', load('extVoices', []).filter(v => v.id !== voice)); drawExternalVoices(); e.message = t('paidVoice') }
+    if (e.paidVoice) { save('extVoices', loadList('extVoices').filter(v => v.id !== voice)); drawExternalVoices(); e.message = t('paidVoice') }
     throw e;
   }
 }
@@ -290,7 +305,7 @@ $('text').onkeydown = e => { if (e.key === 'Enter' && !e.shiftKey && !e.isCompos
 $('text').oninput = () => { save('draft', $('text').value); fitField() };
 $('clearText').onclick = () => { if ($('text').value) emptyText(); else { setText(lastText); $('text').focus() } };
 $('repeat').onclick = $('repeatSimple').onclick = () => { if (recent[0]) speakNow(recent[0]) };
-$('stop').onclick = () => { hush(); stopAlert() };
+$('stop').onclick = () => { hush(); stopAlert(); preparing?.abort() };
 const currentText = () => $('text').value.trim() || recent[0] || '';
 
 /* ---------- Call button: rings until someone taps stop ---------- */
@@ -367,9 +382,11 @@ async function findAudio(text) {
   catch (e) { throw e.name === 'AbortError' ? new Error(t('slow')) : e }
   finally { clearTimeout(limit) }
 }
+/* A file of any kind can be hidden in a copy received from someone. Only audio types leave the app */
+const audioType = s => { s = String(s || '').split(';')[0].trim().toLowerCase().replace(/^(video|application)\/(?=(mp4|webm|ogg)$)/, 'audio/'); return /^audio\/[\w.+-]+$/.test(s) ? s : '' };
 function asFile(blob, text) {
   const types = {'audio/mpeg': 'mp3', 'audio/mp3': 'mp3', 'audio/wav': 'wav', 'audio/x-wav': 'wav', 'audio/ogg': 'ogg', 'audio/opus': 'opus', 'audio/mp4': 'm4a', 'audio/x-m4a': 'm4a', 'audio/aac': 'aac', 'audio/webm': 'webm'};
-  const mime = (blob.type || '').split(';')[0], named = /\.(\w{2,4})$/.exec(blob.name || '');
+  const mime = audioType(blob.type), named = /\.(mp3|wav|ogg|opus|m4a|aac|webm)$/i.exec(blob.name || '');
   const ext = types[mime] || (named ? named[1].toLowerCase() : 'mp3');
   const base = norm(text).replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '').slice(0, 40) || 'audio';
   return new File([blob], base + '.' + ext, {type: mime || (/^o/.test(ext) ? 'audio/ogg' : 'audio/mpeg')});
@@ -411,9 +428,9 @@ function hideUndo() { undoAction = null; $('undo').hidden = true }
 function offerUndo(label, fn) { undoAction = fn; clearTimeout(undoTimer); undoTimer = setTimeout(hideUndo, 45000); $('undo').textContent = '↩ ' + label; $('undo').hidden = false }
 $('undo').onclick = async () => { const f = undoAction; hideUndo(); if (f) await f() };
 function askTwice(b, question, fn) {
-  const reset = () => { if (b.dataset.before) { b.textContent = b.dataset.before; delete b.dataset.before; b.classList.remove('confirm') } };
-  if (b.dataset.before) { reset(); fn(); return }
-  b.dataset.before = b.textContent; b.textContent = question; b.classList.add('confirm'); setTimeout(reset, 5000);
+  const reset = () => { clearTimeout(b.dataset.timer); if (b.dataset.before) { b.textContent = b.dataset.before; delete b.dataset.before; b.classList.remove('confirm') } };
+  if (b.dataset.before) { if (Date.now() - b.dataset.since > 1000) { reset(); fn() } return } /* a double tap by tremor does not confirm */
+  b.dataset.since = Date.now(); b.dataset.before = b.textContent; b.textContent = question; b.classList.add('confirm'); b.dataset.timer = setTimeout(reset, 5000);
 }
 
 /* ---------- Drawing phrases ---------- */
@@ -467,8 +484,9 @@ function drawRecent() {
   }) : [make('p', {className: 'muted', textContent: t('emptyHistory')})]));
 }
 $('clearHistory').onclick = () => {
-  const before = recent; recent = []; save('recent', recent); drawRecent();
-  offerUndo(t('undoHistory'), () => { recent = [...new Set([...recent, ...before])].slice(0, HISTORY); save('recent', recent); drawRecent() });
+  const before = recent, textBefore = lastText; recent = []; save('recent', recent); drawRecent();
+  lastText = ''; save('lastText', ''); fitField(); forgetSpoken().catch(() => {});
+  offerUndo(t('undoHistory'), () => { lastText ||= textBefore; save('lastText', lastText); fitField(); recent = [...new Set([...recent, ...before])].slice(0, HISTORY); save('recent', recent); drawRecent() });
 };
 
 /* ---------- Editing tags ---------- */
@@ -550,14 +568,20 @@ function phraseCard(p, i, siblings) {
   }, t('deletePhrase', {x}));
   drawNote(); return make('div', {className: 'card'}, field, tag, make('div', {className: 'row'}, up, down, audio, remove), note);
 }
+$('emptyTrash').onclick = () => askTwice($('emptyTrash'), t('confirmEmptyTrash'), async () => {
+  try { for (const x of trashed) await removeRecording(x.id); trashed = []; save('trashed', trashed); hideUndo(); await readRecordings() } catch (e) { notify(t('wipeFailed')) }
+  drawList();
+});
 function restore(id, at = phrases.length) {
   const x = trashed.find(y => y.id === id); if (!x) return;
   trashed = trashed.filter(y => y !== x); save('trashed', trashed);
   const {when, ...p} = x; phrases.splice(at, 0, p); savePhrases();
 }
+const AUDIO_MB = 20, COPY_MB = 300;
 $('file').onchange = async () => {
   const f = $('file').files[0], p = audioTarget; if (!f || !p) return;
   hush(); notify('');
+  if (f.size > AUDIO_MB * 1e6) { notify(t('tooBig', {n: AUDIO_MB})); return }
   try { await play(f, p.text, turn) } catch (e) { notify(t('badAudio')); return }
   try { await putRecording(p.id, p.text, f); await readRecordings(); drawList() } catch (e) { notify(t('noStore')) }
 };
@@ -629,7 +653,7 @@ function langCode(s) {
 const voiceLangs = v => [...new Set([v.labels?.language, ...(v.verified_languages || []).map(x => x.language || x.locale)].map(langCode).filter(Boolean))];
 let askedLangs = false;
 function drawExternalVoices() {
-  const every = load('extVoices', []);
+  const every = loadList('extVoices');
   /* Lists saved by older versions have no languages: fetch them once */
   if (every.some(v => !v.langs) && !askedLangs && load('apiKey', '')) { askedLangs = true; findVoices().catch(() => {}) }
   const count = {}; for (const v of every) for (const c of v.langs || []) count[c] = (count[c] || 0) + 1;
@@ -670,31 +694,43 @@ $('connect').onclick = async () => {
   const fresh = $('apiKey').value.trim(), old = load('apiKey', '');
   if (!fresh && !old) { setStatus(t('pasteKey')); return }
   if (fresh && !/^sk_/.test(fresh)) { setStatus(t('badKey')); return }
-  if (fresh) save('apiKey', fresh);
-  setStatus(t('searching')); $('connect').disabled = true;
+  keyOnTest = fresh; setStatus(t('searching')); $('connect').disabled = true;
   try {
     const n = await findVoices();
-    if (fresh) { save('source', 'eleven'); $('source').value = 'eleven' }
+    if (fresh) { save('apiKey', fresh); save('source', 'eleven'); $('source').value = 'eleven'; drawExternalVoices() }
     $('apiKey').value = ''; foldKey(false); setStatus(t('found', {n}));
-  } catch (e) { if (fresh) save('apiKey', old); setStatus(e.message) }
-  $('connect').disabled = false;
+  } catch (e) { setStatus(e.message) }
+  keyOnTest = ''; $('connect').disabled = false;
 };
 $('paid').onchange = () => { save('paid', $('paid').checked); if (load('apiKey', '')) $('connect').click() };
 $('forget').onclick = () => askTwice($('forget'), t('confirmForget'), () => {
-  save('apiKey', ''); save('extVoices', []); save('source', 'device'); $('source').value = 'device'; drawExternalVoices(); foldKey(false); setStatus(t('forgotten'));
+  save('apiKey', ''); save('extVoices', []); save('extVoice', ''); save('voiceLang', null); save('source', 'device'); clearStores('cache', 'usage').catch(() => {}); $('source').value = 'device'; drawExternalVoices(); foldKey(false); setStatus(t('forgotten'));
 });
 $('source').onchange = () => { save('source', $('source').value); setStatus($('source').value === 'eleven' && !externalReady() ? t('connectBelow') : '') };
 $('voiceLang').onchange = () => { save('voiceLang', $('voiceLang').value); drawExternalVoices() };
 $('extVoice').onchange = () => save('extVoice', $('extVoice').value);
 $('model').onchange = () => save('model', $('model').value);
 $('test').onclick = () => say(t('testText'));
+/* It spends credits, so it says how much before it starts, and the same button or Stop ends it */
+let preparing = null;
 $('prepare').onclick = async () => {
-  $('prepare').disabled = true; let n = 0;
-  try {
-    for (const p of [...phrases]) { setStatus(t('preparing', {n: ++n, total: phrases.length})); if (!recordingFits(p) && !await getCached(cacheKey(p.text))) await generate(p.text) }
-    setStatus(t('prepared'));
-  } catch (e) { setStatus(t('stoppedAt', {n, x: e.message})) }
-  $('prepare').disabled = false;
+  if (preparing) { preparing.abort(); return }
+  const missing = [];
+  for (const x of new Set(phrases.filter(p => !recordingFits(p)).map(p => p.text.trim()))) if (!await getCached(cacheKey(x))) missing.push(x);
+  if (!missing.length) { setStatus(t('prepared')); return }
+  askTwice($('prepare'), t('confirmPrepare', {n: missing.length, c: missing.join('').length}), async () => {
+    const c = preparing = new AbortController(); let n = 0, late = false;
+    $('prepare').textContent = t('stopPreparing');
+    try {
+      for (const x of missing) {
+        setStatus(t('preparing', {n: ++n, total: missing.length}));
+        const limit = setTimeout(() => { late = true; c.abort() }, 30000);
+        try { await generate(x, c.signal); if (c.signal.aborted) throw new DOMException('', 'AbortError') } finally { clearTimeout(limit) }
+      }
+      setStatus(t('prepared'));
+    } catch (e) { setStatus(t('stoppedAt', {n, x: e.name !== 'AbortError' ? e.message : late ? t('slow') : ''})) }
+    preparing = null; $('prepare').textContent = t('prepare');
+  });
 };
 
 /* ---------- Settings: phone voice, screen and language ---------- */
@@ -717,6 +753,7 @@ $('lang').onchange = () => setLang($('lang').value);
 /* ---------- Backup ---------- */
 const toDataUrl = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(b) });
 $('exportCopy').onclick = async () => {
+  $('exportCopy').disabled = true; /* two copies at the same time could damage each other */
   try {
     await databaseSoon(20000); await readRecordings(); const recs = [];
     for (const id of recordings.keys()) if (phrases.some(p => p.id === id)) { const r = await getRecording(id); recs.push({id, text: r.text, audio: await toDataUrl(r.blob)}) }
@@ -724,6 +761,7 @@ $('exportCopy').onclick = async () => {
     await downloadFile(new File([JSON.stringify(data)], 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}));
     $('copyStatus').textContent = t('copySaved', {n: phrases.length, r: recs.length});
   } catch (e) { console.error('backup', e); $('copyStatus').textContent = t('copyFailed') }
+  $('exportCopy').disabled = false;
 };
 /* Copies from "Minha voz", the Portuguese app that came before SpeakStill, are accepted too */
 function fromMinhaVoz(d) {
@@ -740,12 +778,18 @@ $('importCopy').onclick = () => { $('copyFile').value = ''; $('copyFile').click(
 $('copyFile').onchange = async () => {
   const file = $('copyFile').files[0]; if (!file) return;
   let d; $('replace').hidden = true;
+  if (file.size > COPY_MB * 1e6) { $('copyStatus').textContent = t('tooBig', {n: COPY_MB}); return }
   try { d = JSON.parse(await file.text()); if (d.app === 'minha-voz') d = fromMinhaVoz(d); else if (d.app !== 'speakstill') throw 0; if (!Array.isArray(d.phrases)) throw 0 }
   catch (e) { $('copyStatus').textContent = t('notCopy'); return }
   try {
-    const tagHere = new Map(), phraseHere = new Map(), fresh = [], clashes = []; let r = 0;
+    const tagHere = new Map(), phraseHere = new Map(), fresh = [], clashes = [], sounds = []; let r = 0, broken = 0;
+    /* Everything is read before anything is changed, so a damaged copy does not stop halfway */
+    for (const g of Array.isArray(d.recordings) ? d.recordings : []) try {
+      const head = /^data:([^,]{0,100});base64,/.exec(g.audio); if (!head || typeof g.text !== 'string') throw 0;
+      sounds.push({...g, blob: new Blob([Uint8Array.from(atob(g.audio.slice(head[0].length)), c => c.charCodeAt(0))], {type: audioType(head[1])}), audio: ''});
+    } catch (e) { broken++ }
     for (const x of Array.isArray(d.tags) ? d.tags : []) {
-      if (typeof x?.id !== 'string' || typeof x.name !== 'string' || !x.name.trim()) continue;
+      if (typeof x?.id !== 'string' || !x.id || typeof x.name !== 'string' || !x.name.trim()) continue;
       let here = tagOf(x.id) || tags.find(y => norm(y.name) === norm(x.name));
       if (!here) tags.push(here = {id: x.id, emoji: oneEmoji(String(x.emoji || '')), name: x.name.trim().slice(0, 24), color: COLORS.includes(x.color) ? x.color : 'gray'});
       tagHere.set(x.id, here.id);
@@ -755,26 +799,37 @@ $('copyFile').onchange = async () => {
       /* the same starter phrase in another language is not a new phrase */
       const starter = x.k && Object.values(I18N).some(l => l.phraseSet[x.k] === text);
       let p = phrases.find(y => y.id === x.id) || [...phrases, ...fresh].find(y => y.text === text) || (starter && phrases.find(y => y.k === x.k && y.text === I18N[lang].phraseSet[y.k]));
-      if (!p) { p = createPhrase(text, x.tag === undefined ? undefined : tagHere.get(x.tag) || tagOf(x.tag)?.id || ''); if (typeof x.id === 'string' && x.id !== text) p.id = x.id; fresh.push(p) }
+      if (!p) { p = createPhrase(text, x.tag === undefined ? undefined : tagHere.get(x.tag) || tagOf(x.tag)?.id || ''); if (typeof x.id === 'string' && x.id && x.id !== text) p.id = x.id; fresh.push(p) }
       phraseHere.set(x.id, p);
     }
     phrases.push(...fresh); trashed = trashed.filter(x => !fresh.some(p => p.id === x.id));
     save('tags', tags); save('trashed', trashed); save('phrases', phrases);
-    for (const g of d.recordings || []) {
-      const p = phraseHere.get(g.id); if (!p || typeof g.text !== 'string' || !/^data:[^,]*;base64,/.test(g.audio)) continue;
-      const [head, body] = g.audio.split(','), blob = new Blob([Uint8Array.from(atob(body), c => c.charCodeAt(0))], {type: head.slice(5).replace(/;base64$/, '')});
-      if (recordings.has(p.id)) { clashes.push([p.id, g.text, blob]); continue }
-      await putRecording(p.id, g.text, blob); r++;
+    for (const g of sounds) {
+      const p = phraseHere.get(g.id); if (!p) continue;
+      /* Never changes in silence what a phrase that was already here says */
+      if (recordings.has(p.id) || !fresh.includes(p)) { clashes.push([p.id, g.text, g.blob]); continue }
+      await putRecording(p.id, g.text, g.blob); r++;
     }
-    for (const [k, v] of Object.entries(d.settings || {})) if (['rate', 'theme', 'size'].includes(k) && v != null && load(k, null) === null && /^[\w.]*$/.test(v)) { $(k).value = v; $(k).onchange() }
+    const valid = (k, v) => k === 'rate' ? v >= .6 && v <= 1.6 : ['theme', 'size'].includes(k) && [...$(k).options].some(o => o.value === v);
+    for (const [k, v] of Object.entries(d.settings || {})) if (v != null && valid(k, v) && load(k, null) === null) { $(k).value = v; $(k).onchange() }
     if (clashes.length) {
       $('replace').hidden = false; $('replace').textContent = t('replaceAsk', {n: clashes.length});
       $('replace').onclick = async () => { for (const c of clashes) await putRecording(...c); await readRecordings(); $('replace').hidden = true; $('copyStatus').textContent = t('replaced') };
     }
     await readRecordings(); fillTagSelect($('newPhraseTag'), 'talk'); drawRate(); drawPhrases(); drawRecent();
-    $('copyStatus').textContent = t('restored', {n: fresh.length, r});
+    $('copyStatus').textContent = t('restored', {n: fresh.length, r}) + (broken ? ' ' + t('brokenAudio', {n: broken}) : '');
   } catch (e) { $('copyStatus').textContent = t('restoreFailed') }
 };
+
+/* ---------- Erase everything ---------- */
+$('wipe').onclick = () => askTwice($('wipe'), t('confirmWipe'), async () => {
+  hush(); stopAlert(); preparing?.abort();
+  try {
+    await clearStores('recordings', 'cache', 'usage');
+    for (const k of Object.keys(localStorage)) if (k.startsWith('ss_')) localStorage.removeItem(k);
+    window.nativeApp?.wipe(); location.reload();
+  } catch (e) { $('wipeStatus').textContent = t('wipeFailed') }
+});
 
 /* ---------- Back button of Android. Returns false when there is nothing left to close ---------- */
 window.onNativeBack = () => {

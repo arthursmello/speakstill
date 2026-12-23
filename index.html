@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <!-- The page may only run its own files and talk to ElevenLabs. Do not loosen this without a good reason -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.elevenlabs.io; media-src 'self' blob: data:; img-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.elevenlabs.io; media-src 'self' blob: data:; object-src 'none'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SpeakStill: free text-to-speech app for people who cannot speak</title>
@@ -64,7 +64,7 @@
     </div>
     <h2 id="listTitle" data-t="savedPhrases"></h2>
     <div id="list" class="stack"></div>
-    <div id="trash" class="card" hidden><h2 data-t="trash"></h2><div id="trashed" class="stack"></div></div>
+    <div id="trash" class="card" hidden><h2 data-t="trash"></h2><div id="trashed" class="stack"></div><button id="emptyTrash" class="danger" data-t="emptyTrash"></button></div>
   </div>
 </section>
 
@@ -142,6 +142,8 @@
   <div class="card">
     <h2 data-t="privacy"></h2>
     <p class="muted" data-t="privacyText"></p>
+    <button id="wipe" class="danger" data-t="wipe"></button>
+    <p id="wipeStatus" role="status"></p>
   </div>
   <p class="muted about"><a href="https://github.com/arthursmello/speakstill" data-t="about"></a></p>
 </section>

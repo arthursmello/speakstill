@@ -28,7 +28,8 @@ public class MainActivity extends Activity {
     private Speech speech;
     private ValueCallback<Uri[]> picking;
     private File saving;
-    private boolean keyboard = false;
+    private boolean keyboard = false, gone = false;
+    private final Runnable alarmStopped = () -> runOnUiThread(() -> { keepScreenOn(false); tell("alarmStopped", ""); });
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -59,9 +60,11 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient() {
             @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> done, FileChooserParams p) { return pick(done, p); }
         });
+        clean(new File(getCacheDir(), "share"), 3600000);
         speech = new Speech(this, this::tell);
         web.addJavascriptInterface(new Bridge(), "SpeakStillAndroid");
-        AlarmService.onStopped = () -> runOnUiThread(() -> { keepScreenOn(false); tell("alarmStopped", ""); });
+        AlarmService.onStopped = alarmStopped;
+        if (AlarmService.ringing) keepScreenOn(true);
         web.loadUrl("https://" + HOST + "/index.html");
 
         /* Asked once, when the app opens, and never in the middle of a call for help */
@@ -73,7 +76,8 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
-        AlarmService.onStopped = null;
+        gone = true;
+        if (AlarmService.onStopped == alarmStopped) AlarmService.onStopped = null; // a newer screen may be using it
         speech.shutdown();
         root.removeAllViews();
         web.destroy();
@@ -86,7 +90,7 @@ public class MainActivity extends Activity {
 
     private void tell(String event, String id) {
         String js = "window.onNative && onNative(" + org.json.JSONObject.quote(event) + "," + org.json.JSONObject.quote(id) + ")";
-        runOnUiThread(() -> web.evaluateJavascript(js, null));
+        runOnUiThread(() -> { if (!gone) web.evaluateJavascript(js, null); });
     }
 
     private void keepScreenOn(boolean on) {
@@ -98,21 +102,34 @@ public class MainActivity extends Activity {
     private class Pages extends WebViewClient {
         @Override public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest r) {
             Uri u = r.getUrl();
-            if (!HOST.equals(u.getHost())) return null;
+            if (!isOurs(u)) return null;
             String path = u.getPath() == null || u.getPath().equals("/") ? "index.html" : u.getPath().substring(1);
             try {
                 InputStream in = path.startsWith("out/") ? new FileInputStream(new File(speech.folder(), new File(path).getName())) : getAssets().open(path);
-                return new WebResourceResponse(mime(path), "utf-8", in);
+                Map<String, String> headers = new HashMap<>();
+                headers.put("X-Content-Type-Options", "nosniff");
+                if (path.startsWith("out/")) headers.put("Cache-Control", "no-store");
+                return new WebResourceResponse(mime(path), "utf-8", 200, "OK", headers, in);
             } catch (IOException e) {
                 return new WebResourceResponse("text/plain", "utf-8", 404, "Not found", new HashMap<>(), new ByteArrayInputStream(new byte[0]));
             }
         }
         @Override public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
-            if (HOST.equals(r.getUrl().getHost())) return false;
+            if (isOurs(r.getUrl())) return false;
+            if (!"https".equals(r.getUrl().getScheme())) return true; // a page must not open other apps with special addresses
             try { startActivity(new Intent(Intent.ACTION_VIEW, r.getUrl())); } catch (ActivityNotFoundException ignored) {}
             return true;
         }
+        /* Android can end the part that draws the pages, for example without memory. By default the whole app
+           would close, and the call for help with it. Here only the screen starts again and the call keeps ringing */
+        @Override public boolean onRenderProcessGone(WebView v, RenderProcessGoneDetail d) {
+            android.util.Log.e("SpeakStill", "the page ended, crash: " + d.didCrash());
+            recreate();
+            return true;
+        }
     }
+
+    private static boolean isOurs(Uri u) { return "https".equals(u.getScheme()) && HOST.equals(u.getHost()); }
 
     private static String mime(String p) {
         if (p.endsWith(".html")) return "text/html";
@@ -146,10 +163,22 @@ public class MainActivity extends Activity {
         if (code == PICK && picking != null) { picking.onReceiveValue(uri == null ? null : new Uri[]{uri}); picking = null; }
         if (code == SAVE && saving != null) {
             boolean ok = uri != null;
-            if (ok) try (OutputStream o = getContentResolver().openOutputStream(uri)) { copy(saving, o); } catch (IOException e) { ok = false; }
+            if (ok) try (OutputStream o = getContentResolver().openOutputStream(uri)) { copy(saving, o); } catch (IOException | RuntimeException e) { ok = false; }
+            delete(saving.getParentFile());
             saving = null;
             tell(ok ? "saved" : "saveFailed", "");
         }
+    }
+
+    /* Copies made to save or share do not stay forgotten on the phone */
+    static void delete(File f) {
+        File[] inside = f.listFiles();
+        if (inside != null) for (File x : inside) delete(x);
+        f.delete();
+    }
+    static void clean(File dir, long olderThan) {
+        File[] inside = dir.listFiles();
+        if (inside != null) for (File x : inside) if (System.currentTimeMillis() - x.lastModified() >= olderThan) delete(x);
     }
 
     private static void copy(File f, OutputStream o) throws IOException {
@@ -159,16 +188,19 @@ public class MainActivity extends Activity {
     private void saveInDownloads(File f, String type) {
         if (Build.VERSION.SDK_INT < 29) {
             saving = f;
-            startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, f.getName()), SAVE);
+            try { startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, f.getName()), SAVE); }
+            catch (ActivityNotFoundException e) { saving = null; delete(f.getParentFile()); tell("saveFailed", ""); }
             return;
         }
         /* Outside the main thread, and more than once: the phone's file service can be busy or restarting */
         new Thread(() -> {
-            for (int i = 0; i < 4; i++) {
+            boolean ok = false;
+            for (int i = 0; i < 4 && !ok; i++) {
                 if (i > 0) SystemClock.sleep(700L * i);
-                if (writeDownload(f, type)) { tell("saved", ""); return; }
+                ok = writeDownload(f, type);
             }
-            tell("saveFailed", "");
+            delete(f.getParentFile());
+            tell(ok ? "saved" : "saveFailed", "");
         }).start();
     }
 
@@ -213,20 +245,26 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void stopAlarm() { runOnUiThread(() -> { keepScreenOn(false); stopService(new Intent(MainActivity.this, AlarmService.class)); }); }
 
-        /* Files arrive in pieces, because a backup with recordings can be large */
+        @JavascriptInterface public void speechDone(String id) { speech.delete(id); }
+        @JavascriptInterface public void wipeFiles() {
+            clean(new File(getCacheDir(), "share"), 0);
+            clean(speech.folder(), 0);
+            runOnUiThread(() -> web.clearCache(true));
+        }
+
+        /* Files arrive in pieces, because a backup with recordings can be large. Each one has its own folder,
+           so a new file never touches another that is still being saved */
         @JavascriptInterface public boolean fileStart(String name) {
-            File dir = new File(getCacheDir(), "share");
-            dir.mkdirs();
-            File[] old = dir.listFiles();
-            if (old != null) for (File f : old) if (System.currentTimeMillis() - f.lastModified() > 3600000) f.delete();
-            file = new File(dir, new File(name).getName());
-            return !file.exists() || file.delete();
+            File all = new File(getCacheDir(), "share"), dir = new File(all, Long.toHexString(System.nanoTime()));
+            clean(all, 3600000);
+            file = new File(dir, name == null || name.isEmpty() ? "file" : new File(name).getName());
+            return dir.mkdirs();
         }
         @JavascriptInterface public boolean fileAdd(String base64) {
             try (OutputStream o = new FileOutputStream(file, true)) { o.write(android.util.Base64.decode(base64, android.util.Base64.DEFAULT)); return true; }
-            catch (IOException e) { return false; }
+            catch (IOException | RuntimeException e) { return false; }
         }
-        @JavascriptInterface public void fileSave(String type) { File f = file; runOnUiThread(() -> saveInDownloads(f, type)); }
+        @JavascriptInterface public void fileSave(String type) { File f = file; if (f == null) tell("saveFailed", ""); else runOnUiThread(() -> saveInDownloads(f, type)); }
         @JavascriptInterface public boolean fileShare(String type) {
             try {
                 Uri uri = FileProvider.getUriForFile(MainActivity.this, getPackageName() + ".files", file);

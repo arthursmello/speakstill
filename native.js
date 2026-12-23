@@ -21,6 +21,9 @@
   define(window, 'speechSynthesis', synth);
   const readVoices = () => { voices = JSON.parse(A.voices()); synth.onvoiceschanged?.() };
 
+  /* The phone receives one file at a time. Two together would mix their pieces and damage a backup */
+  let queue = Promise.resolve();
+  const inTurn = fn => { const r = queue.then(fn); queue = r.catch(() => {}); return r };
   async function send(file) {
     if (!A.fileStart(file.name)) return false;
     const STEP = 3 * 131072;
@@ -31,7 +34,7 @@
     return true;
   }
   define(navigator, 'canShare', () => true);
-  define(navigator, 'share', async ({files: [f]}) => { if (!await send(f) || !A.fileShare(f.type || '*/*')) throw new Error('share') });
+  define(navigator, 'share', ({files: [f]}) => inTurn(async () => { if (!await send(f) || !A.fileShare(f.type || '*/*')) throw new Error('share') }));
   define(navigator, 'vibrate', () => true); /* the alarm vibrates by itself */
 
   let saving = null;
@@ -44,7 +47,11 @@
       pause: () => A.stopAlarm()
     },
     speechFile: (text, lang, voice, rate) => new Promise((ok, bad) => { const id = uid(); files.set(id, {ok, bad}); A.speakToFile(id, text, lang, voice, rate) }),
-    save: f => new Promise(async (ok, bad) => { saving = {ok, bad}; if (await send(f)) A.fileSave(f.type || 'application/octet-stream'); else bad(new Error('save')) })
+    save: f => inTurn(async () => {
+      if (!await send(f)) throw new Error('save');
+      await new Promise((ok, bad) => { saving = {ok, bad}; A.fileSave(f.type || 'application/octet-stream') });
+    }),
+    wipe: () => A.wipeFiles()
   };
 
   window.onNative = async (event, id) => {
@@ -55,7 +62,7 @@
     if (event === 'saveFailed') return saving?.bad(new Error('save'));
     const f = files.get(id), u = spoken.get(id); files.delete(id); spoken.delete(id);
     if (u) event === 'done' ? u.onend?.() : u.onerror?.({error: 'synthesis-failed'});
-    if (f) try { if (event !== 'done') throw 0; f.ok(new Blob([await (await fetch('/out/' + id + '.wav')).arrayBuffer()], {type: 'audio/wav'})) } catch (e) { f.bad(e) }
+    if (f) try { if (event !== 'done') throw 0; f.ok(new Blob([await (await fetch('/out/' + id + '.wav')).arrayBuffer()], {type: 'audio/wav'})) } catch (e) { f.bad(e) } finally { A.speechDone(id) }
   };
 
   const night = matchMedia('(prefers-color-scheme:dark)'), root = document.documentElement;

@@ -5,6 +5,7 @@ Found a security problem? Please use **Report a vulnerability** in the [Security
 What to know:
 
 - There is no server. Phrases, history, recordings and the ElevenLabs key stay on the device, **without encryption**. Whoever unlocks the phone can read them.
+- The web app is at `arthursmello.github.io`, and browsers treat every site at that address as one. Another page published there could read this app's data and its key. A separate address for SpeakStill is planned.
 - Use an ElevenLabs key made only for this app, with access to Text to Speech and Voices only, and with a credit limit. If the phone is lost, delete that key on the ElevenLabs website.
 - The backup file has the phrases, tags and recordings, without encryption and without the key.
 - With ElevenLabs connected, the text to be spoken is sent to them.

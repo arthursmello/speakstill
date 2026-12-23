@@ -43,7 +43,13 @@ class Speech {
 
     File folder() { return folder; }
 
+    /* The id becomes the name of a file, so it cannot have dots or slashes */
+    private static boolean isId(String id) { return id != null && id.matches("[a-z0-9]{1,40}"); }
+    void delete(String id) { if (isId(id)) new File(folder, id + ".wav").delete(); }
+
     void speak(String id, String text, String lang, String voice, float rate, boolean toFile) {
+        if (!isId(id)) return;
+        if (text == null || lang == null || voice == null) { tell.accept("error", id); return; }
         main.post(() -> {
             Runnable r = () -> {
                 if (state != 1) { tell.accept("error", id); return; }
