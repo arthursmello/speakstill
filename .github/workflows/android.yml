@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
     paths: ['android/**', '.github/workflows/android.yml', 'index.html', 'style.css', '*.js', 'icon-*.png']
+  pull_request:
+    paths: ['android/**', '.github/workflows/android.yml', 'index.html', 'style.css', '*.js', 'icon-*.png']
   workflow_dispatch:
 permissions:
   contents: read
@@ -63,6 +65,7 @@ jobs:
           script: python3 android/test.py out
   # Only this part can write to the project. It publishes exactly the file that was built
   publish:
+    if: github.event_name != 'pull_request'
     needs: [build, test]
     runs-on: ubuntu-latest
     permissions: { contents: write }

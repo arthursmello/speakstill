@@ -1,0 +1,30 @@
+name: "🐞 Something does not work · Algo não funciona"
+description: "Report a problem · Relatar um problema"
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **Everything here is public.** Do not send health information, recordings, API keys or your SpeakStill backup file.
+        ⚠️ **Tudo aqui é público.** Não envie dados de saúde, gravações, chaves nem o arquivo da sua cópia do SpeakStill.
+
+        English, português, español, 中文.
+  - type: textarea
+    id: what
+    attributes: { label: "What happened? · O que aconteceu?", placeholder: "I tapped… and… · Toquei em… e…" }
+    validations: { required: true }
+  - type: input
+    id: device
+    attributes: { label: "Phone, tablet or computer · Aparelho", placeholder: "iPhone 13, iOS 18" }
+    validations: { required: true }
+  - type: dropdown
+    id: where
+    attributes:
+      label: "Where do you open it? · Onde você abre?"
+      options: ["Icon on the home screen · Ícone na tela inicial", "Safari", "Chrome", "Other browser · Outro navegador", "Android test app · App de teste do Android"]
+    validations: { required: true }
+  - type: checkboxes
+    id: urgent
+    attributes:
+      label: "Urgent? · Urgente?"
+      options: [{ label: "Someone is left without a voice because of this · Alguém fica sem voz por causa disso" }]
