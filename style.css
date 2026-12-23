@@ -138,3 +138,4 @@ dialog button{min-height:64px}
 #hold::before{content:"";position:absolute;inset:0;background:var(--ac);opacity:.35;transform:scaleX(0);transform-origin:left}
 #hold.holding::before{transform:scaleX(1);transition:transform 2s linear}
 @media (prefers-reduced-motion:reduce){*,*::before{animation:none!important}}
+#installSteps{margin:0;padding-left:1.4em;display:flex;flex-direction:column;gap:8px}

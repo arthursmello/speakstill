@@ -74,6 +74,13 @@
 </section>
 
 <section id="tab-settings" hidden>
+  <div class="card" id="installBox" hidden>
+    <h2 data-t="installTitle"></h2>
+    <p class="muted" data-t="installHelp"></p>
+    <button id="install" class="primary" data-t="install"></button>
+    <ol id="installSteps"></ol>
+    <p id="installNote" class="muted" data-t="installNote"></p>
+  </div>
   <div class="card">
     <label for="lang">🌐 <span data-t="language"></span></label>
     <select id="lang"></select>
@@ -134,10 +141,12 @@
   <div class="card">
     <h2 data-t="backup"></h2>
     <p class="muted" data-t="backupHelp"></p>
+    <label class="check"><input type="checkbox" id="copyAll" checked> <span data-t="copyAll"></span></label>
     <button id="exportCopy" data-t="saveCopy"></button>
     <button id="importCopy" data-t="restoreCopy"></button>
     <p id="copyStatus" role="status"></p>
     <button id="replace" hidden></button>
+    <button id="useKey" hidden></button>
   </div>
   <div class="card">
     <h2 data-t="privacy"></h2>

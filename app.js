@@ -752,17 +752,55 @@ $('lang').onchange = () => setLang($('lang').value);
 
 /* ---------- Backup ---------- */
 const toDataUrl = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(b) });
+const SWITCHES = ['simple', 'suggest', 'lock'], voiceKeys = () => Object.keys(I18N).map(l => 'deviceVoice_' + l);
+const setTo = keys => Object.fromEntries(keys.map(k => [k, load(k, null)]).filter(([, v]) => v !== null));
+/* The whole app in one file. Without the private part (history, trash and ElevenLabs) it can be given to other people */
+async function makeCopy(everything) {
+  await databaseSoon(20000); await readRecordings();
+  const kept = [...phrases, ...(everything ? trashed : [])], recs = [], audios = [];
+  for (const id of recordings.keys()) if (kept.some(p => p.id === id)) { const r = await getRecording(id); recs.push(JSON.stringify({id, text: r.text, audio: await toDataUrl(r.blob)})) }
+  const data = {app: 'speakstill', version: 2, phrases, tags, settings: setTo(['rate', 'theme', 'size'])};
+  if (everything) {
+    Object.assign(data.settings, setTo(['lang', ...SWITCHES, ...voiceKeys()]));
+    Object.assign(data, {everything: true, trashed, history: {recent, lastText, draft: $('text').value}});
+    if (load('apiKey', '')) {
+      data.eleven = setTo(['apiKey', 'source', 'extVoice', 'extVoices', 'voiceLang', 'model', 'paid']);
+      for (const key of await db('cache', 'readonly', c => done(c.getAllKeys()))) { const b = await db('cache', 'readonly', c => done(c.get(key))); if (b) audios.push(JSON.stringify({key, audio: await toDataUrl(b)})) }
+    }
+  }
+  /* In pieces, because all the audio in a single text could be too much for the phone */
+  const list = (name, items) => [',"' + name + '":[', ...items.flatMap((x, i) => i ? [',', x] : [x]), ']'];
+  const parts = [JSON.stringify(data).slice(0, -1), ...list('recordings', recs), ...list('audios', audios), '}'];
+  return [new File(parts, 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}), recs.length];
+}
 $('exportCopy').onclick = async () => {
   $('exportCopy').disabled = true; /* two copies at the same time could damage each other */
   try {
-    await databaseSoon(20000); await readRecordings(); const recs = [];
-    for (const id of recordings.keys()) if (phrases.some(p => p.id === id)) { const r = await getRecording(id); recs.push({id, text: r.text, audio: await toDataUrl(r.blob)}) }
-    const data = {app: 'speakstill', version: 1, phrases, tags, recordings: recs, settings: Object.fromEntries(['rate', 'theme', 'size'].map(k => [k, load(k, null)]))};
-    await downloadFile(new File([JSON.stringify(data)], 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}));
-    $('copyStatus').textContent = t('copySaved', {n: phrases.length, r: recs.length});
+    const [file, r] = await makeCopy($('copyAll').checked);
+    await downloadFile(file); $('copyStatus').textContent = t('copySaved', {n: phrases.length, r});
   } catch (e) { console.error('backup', e); $('copyStatus').textContent = t('copyFailed') }
   $('exportCopy').disabled = false;
 };
+const fromDataUrl = s => { const head = /^data:([^,]{0,100});base64,/.exec(s); if (!head) throw new Error('audio'); return new Blob([Uint8Array.from(atob(s.slice(head[0].length)), c => c.charCodeAt(0))], {type: audioType(head[1])}) };
+const isText = s => typeof s === 'string' && !!s.trim();
+/* Nothing was changed since the first launch, so a full copy can take the place of the starter phrases */
+const untouched = () => !recordings.size && !recent.length && !trashed.length && phrases.length === Object.keys(I18N.en.phraseSet).length && phrases.every(p => p.k && p.text === I18N[lang].phraseSet[p.k])
+  && tags.length === DEFAULT_TAGS.length && tags.every(x => x.k && x.name === I18N[lang].tagSet[x.k]);
+/* A key from someone else would send what is spoken to that person's account, so it comes only after a yes */
+function offerKey(e, audios) {
+  if (!/^sk_/.test(e?.apiKey) || e.apiKey === load('apiKey', '')) return;
+  $('useKey').hidden = false; $('useKey').textContent = t('useKey');
+  $('useKey').onclick = async () => {
+    $('useKey').hidden = true;
+    const voices = (Array.isArray(e.extVoices) ? e.extVoices : []).filter(v => isText(v?.id) && isText(v.name) && ['cloned', 'created', 'standard', 'paidPlan'].includes(v.kind))
+      .map(v => ({id: v.id, name: v.name, kind: v.kind, own: !!v.own, langs: Array.isArray(v.langs) ? v.langs.filter(isText) : []}));
+    save('apiKey', e.apiKey); save('extVoices', voices); save('extVoice', isText(e.extVoice) ? e.extVoice : ''); save('voiceLang', isText(e.voiceLang) ? e.voiceLang : null);
+    save('paid', e.paid === true); $('paid').checked = e.paid === true;
+    for (const k of ['source', 'model']) if ([...$(k).options].some(o => o.value === e[k])) { save(k, e[k]); $(k).value = e[k] }
+    drawExternalVoices(); foldKey(false); $('copyStatus').textContent = t('keyRestored');
+    for (const x of Array.isArray(audios) ? audios.slice(0, 400) : []) try { if (isText(x.key)) await putCached(x.key, fromDataUrl(x.audio)) } catch (err) {}
+  };
+}
 /* Copies from "Minha voz", the Portuguese app that came before SpeakStill, are accepted too */
 function fromMinhaVoz(d) {
   const ids = {urgente: 'urgent', respostas: 'answers', necessidades: 'needs', conversa: 'talk'}, id = x => ids[x] || x || '';
@@ -777,7 +815,7 @@ function fromMinhaVoz(d) {
 $('importCopy').onclick = () => { $('copyFile').value = ''; $('copyFile').click() };
 $('copyFile').onchange = async () => {
   const file = $('copyFile').files[0]; if (!file) return;
-  let d; $('replace').hidden = true;
+  let d; $('replace').hidden = $('useKey').hidden = true;
   if (file.size > COPY_MB * 1e6) { $('copyStatus').textContent = t('tooBig', {n: COPY_MB}); return }
   try { d = JSON.parse(await file.text()); if (d.app === 'minha-voz') d = fromMinhaVoz(d); else if (d.app !== 'speakstill') throw 0; if (!Array.isArray(d.phrases)) throw 0 }
   catch (e) { $('copyStatus').textContent = t('notCopy'); return }
@@ -785,13 +823,16 @@ $('copyFile').onchange = async () => {
     const tagHere = new Map(), phraseHere = new Map(), fresh = [], clashes = [], sounds = []; let r = 0, broken = 0;
     /* Everything is read before anything is changed, so a damaged copy does not stop halfway */
     for (const g of Array.isArray(d.recordings) ? d.recordings : []) try {
-      const head = /^data:([^,]{0,100});base64,/.exec(g.audio); if (!head || typeof g.text !== 'string') throw 0;
-      sounds.push({...g, blob: new Blob([Uint8Array.from(atob(g.audio.slice(head[0].length)), c => c.charCodeAt(0))], {type: audioType(head[1])}), audio: ''});
+      if (typeof g.text !== 'string') throw 0; sounds.push({id: g.id, text: g.text, blob: fromDataUrl(g.audio)}); g.audio = '';
     } catch (e) { broken++ }
+    const settings = d.settings || {};
+    if (I18N[settings.lang] && Object.keys(I18N).includes(settings.lang) && load('lang', null) === null) setLang(settings.lang);
+    if (d.everything === true && untouched()) { phrases = []; if (Array.isArray(d.tags)) tags = [] }
+    const starterKey = (set, x, list) => typeof x.k === 'string' && Object.keys(set).includes(x.k) && !list.some(y => y.k === x.k) ? {k: x.k} : {};
     for (const x of Array.isArray(d.tags) ? d.tags : []) {
       if (typeof x?.id !== 'string' || !x.id || typeof x.name !== 'string' || !x.name.trim()) continue;
       let here = tagOf(x.id) || tags.find(y => norm(y.name) === norm(x.name));
-      if (!here) tags.push(here = {id: x.id, emoji: oneEmoji(String(x.emoji || '')), name: x.name.trim().slice(0, 24), color: COLORS.includes(x.color) ? x.color : 'gray'});
+      if (!here) tags.push(here = {id: x.id, emoji: oneEmoji(String(x.emoji || '')), name: x.name.trim().slice(0, 24), color: COLORS.includes(x.color) ? x.color : 'gray', ...starterKey(I18N.en.tagSet, x, tags)});
       tagHere.set(x.id, here.id);
     }
     for (const x of d.phrases) {
@@ -799,27 +840,51 @@ $('copyFile').onchange = async () => {
       /* the same starter phrase in another language is not a new phrase */
       const starter = x.k && Object.values(I18N).some(l => l.phraseSet[x.k] === text);
       let p = phrases.find(y => y.id === x.id) || [...phrases, ...fresh].find(y => y.text === text) || (starter && phrases.find(y => y.k === x.k && y.text === I18N[lang].phraseSet[y.k]));
-      if (!p) { p = createPhrase(text, x.tag === undefined ? undefined : tagHere.get(x.tag) || tagOf(x.tag)?.id || ''); if (typeof x.id === 'string' && x.id && x.id !== text) p.id = x.id; fresh.push(p) }
+      if (!p) { p = createPhrase(text, x.tag === undefined ? undefined : tagHere.get(x.tag) || tagOf(x.tag)?.id || ''); if (typeof x.id === 'string' && x.id && x.id !== text) p.id = x.id; Object.assign(p, starterKey(I18N.en.phraseSet, x, [...phrases, ...fresh])); fresh.push(p) }
       phraseHere.set(x.id, p);
     }
     phrases.push(...fresh); trashed = trashed.filter(x => !fresh.some(p => p.id === x.id));
+    const oldTrash = new Set();
+    for (const x of Array.isArray(d.trashed) ? d.trashed : []) if (isText(x?.id) && isText(x.text) && x.when <= Date.now() && ![...phrases, ...trashed].some(p => p.id === x.id)) { trashed.push({id: x.id, text: x.text.trim(), tag: tagHere.get(x.tag) || '', when: x.when, ...starterKey(I18N.en.phraseSet, x, [...phrases, ...trashed])}); oldTrash.add(x.id) }
+    if (d.history) {
+      if (Array.isArray(d.history.recent)) { recent = [...new Set([...recent, ...d.history.recent.filter(isText)])].slice(0, HISTORY); save('recent', recent) }
+      if (!lastText && isText(d.history.lastText)) { lastText = d.history.lastText; save('lastText', lastText) }
+      if (!$('text').value && isText(d.history.draft)) setText(d.history.draft);
+    }
     save('tags', tags); save('trashed', trashed); save('phrases', phrases);
     for (const g of sounds) {
-      const p = phraseHere.get(g.id); if (!p) continue;
+      const p = phraseHere.get(g.id);
+      if (!p) { if (oldTrash.has(g.id) && !recordings.has(g.id)) await putRecording(g.id, g.text, g.blob); continue }
       /* Never changes in silence what a phrase that was already here says */
       if (recordings.has(p.id) || !fresh.includes(p)) { clashes.push([p.id, g.text, g.blob]); continue }
       await putRecording(p.id, g.text, g.blob); r++;
     }
     const valid = (k, v) => k === 'rate' ? v >= .6 && v <= 1.6 : ['theme', 'size'].includes(k) && [...$(k).options].some(o => o.value === v);
-    for (const [k, v] of Object.entries(d.settings || {})) if (v != null && valid(k, v) && load(k, null) === null) { $(k).value = v; $(k).onchange() }
+    for (const k of SWITCHES) if (typeof settings[k] === 'boolean' && load(k, null) === null) { save(k, settings[k]); $(k).checked = settings[k] }
+    for (const k of voiceKeys()) if (isText(settings[k]) && load(k, null) === null) save(k, settings[k]);
+    for (const [k, v] of Object.entries(settings)) if (v != null && valid(k, v) && load(k, null) === null) { $(k).value = v; $(k).onchange() }
+    await readRecordings(); fillTagSelect($('newPhraseTag'), 'talk'); renderAll(); fitTop(); offerKey(d.eleven, d.audios);
     if (clashes.length) {
       $('replace').hidden = false; $('replace').textContent = t('replaceAsk', {n: clashes.length});
       $('replace').onclick = async () => { for (const c of clashes) await putRecording(...c); await readRecordings(); $('replace').hidden = true; $('copyStatus').textContent = t('replaced') };
     }
-    await readRecordings(); fillTagSelect($('newPhraseTag'), 'talk'); drawRate(); drawPhrases(); drawRecent();
     $('copyStatus').textContent = t('restored', {n: fresh.length, r}) + (broken ? ' ' + t('brokenAudio', {n: broken}) : '');
   } catch (e) { $('copyStatus').textContent = t('restoreFailed') }
 };
+
+/* ---------- Put the app on the home screen. Android lets a button do it; on iPhone only the person can, so it shows the steps ---------- */
+let installer = null;
+const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), isAndroid = /Android/.test(navigator.userAgent);
+const isInstalled = () => !!window.nativeApp || navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+function drawInstall() {
+  $('installBox').hidden = isInstalled() || !(installer || isApple || isAndroid);
+  $('install').hidden = !installer;
+  $('installSteps').replaceChildren(...(installer ? [] : t(isApple ? 'installApple' : 'installAndroid').split('|')).map(x => make('li', {textContent: x})));
+  $('installSteps').hidden = !!installer; $('installNote').hidden = !isApple;
+}
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; drawInstall() });
+addEventListener('appinstalled', () => { $('installBox').hidden = true });
+$('install').onclick = async () => { const i = installer; if (!i) return; installer = null; try { await i.prompt(); if ((await i.userChoice).outcome === 'accepted') { $('installBox').hidden = true; return } } catch (e) {} drawInstall() };
 
 /* ---------- Erase everything ---------- */
 $('wipe').onclick = () => askTwice($('wipe'), t('confirmWipe'), async () => {
@@ -844,7 +909,7 @@ function renderAll() {
   translatePage(); $('lang').value = lang; hideUndo(); drawCall(); setPhase(now.phase, now.text);
   fillTagSelect($('newPhraseTag'), $('newPhraseTag').value || 'talk');
   drawDeviceVoices(); drawExternalVoices(); foldKey(false); setStatus(''); $('copyStatus').textContent = ''; drawRate();
-  drawPhrases(); drawRecent(); fitField();
+  drawPhrases(); drawRecent(); fitField(); drawInstall(); $('useKey').hidden = $('replace').hidden = true;
 }
 for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme', ''], ['model', 'eleven_flash_v2_5']]) $(id).value = load(id, d);
 $('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true);
