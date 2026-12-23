@@ -25,7 +25,7 @@ function deviceLang() {
 }
 let lang = I18N[load('lang', '')] ? load('lang', '') : deviceLang();
 /* In the Android app, a text can have its own version, with "App" at the end of the name */
-const t = (k, v = {}) => ((window.nativeApp && I18N[lang][k + 'App']) || I18N[lang][k] ?? I18N.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? '');
+const t = (k, v = {}) => ((window.nativeApp ? I18N[lang][k + 'App'] : undefined) ?? I18N[lang][k] ?? I18N.en[k] ?? k).replace(/\{(\w+)\}/g, (_, n) => v[n] ?? '');
 const speechLang = () => (navigator.languages || []).find(l => l.length > 2 && l.toLowerCase().startsWith(lang)) || I18N[lang].speech;
 function translatePage() {
   document.documentElement.lang = lang === 'zh' ? 'zh-Hans' : lang;
