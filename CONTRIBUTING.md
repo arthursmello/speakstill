@@ -43,7 +43,7 @@ Before opening a pull request:
 - Keep large buttons, strong contrast and use without precise touch.
 - Check that speech works offline and when ElevenLabs fails.
 - Do not lose data already saved on phones. Changes in the database need a migration.
-- Do not add tracking, ads or libraries loaded from other sites.
+- Do not add ads, libraries loaded from other sites or any tracking besides the visit count that already exists. It must never see phrases, texts, recordings, voices or keys.
 - Raise the number of `CACHE` in `sw.js`, or phones will keep the old version.
 - Never include API keys.
 - Do not loosen the Content-Security-Policy in `index.html`, and do not build HTML from text (`innerHTML`).

@@ -755,13 +755,13 @@ $('rate').oninput = drawRate; $('rate').onchange = () => save('rate', $('rate').
 for (const id of ['size', 'theme']) $(id).onchange = () => {
   const v = $(id).value, d = document.documentElement.dataset; save(id, v); v ? d[id] = v : delete d[id]; fitField();
 };
-for (const id of ['simple', 'suggest', 'lock']) $(id).onchange = () => save(id, $(id).checked);
+for (const id of ['simple', 'suggest', 'lock', 'count']) $(id).onchange = () => save(id, $(id).checked);
 $('lang').replaceChildren(...Object.entries(I18N).map(([c, l]) => new Option(l.name, c)));
 $('lang').onchange = () => setLang($('lang').value);
 
 /* ---------- Backup ---------- */
 const toDataUrl = b => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => bad(r.error); r.readAsDataURL(b) });
-const SWITCHES = ['simple', 'suggest', 'lock'], voiceKeys = () => Object.keys(I18N).map(l => 'deviceVoice_' + l);
+const SWITCHES = ['simple', 'suggest', 'lock', 'count'], voiceKeys = () => Object.keys(I18N).map(l => 'deviceVoice_' + l);
 const setTo = keys => Object.fromEntries(keys.map(k => [k, load(k, null)]).filter(([, v]) => v !== null));
 /* The whole app in one file. Without the private part (history, trash and ElevenLabs) it can be given to other people */
 async function makeCopy(everything) {
@@ -895,6 +895,17 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e
 addEventListener('appinstalled', () => { $('installBox').hidden = true });
 $('install').onclick = async () => { const i = installer; if (!i) return; installer = null; try { await i.prompt(); if ((await i.userChoice).outcome === 'accepted') { $('installBox').hidden = true; return } } catch (e) {} drawInstall() };
 
+/* ---------- Visit count. It tells only that the app was opened, from where and on what kind of device. It never sees phrases, texts, voices or keys.
+   Only on the official site: not in the Android app, in copies of the project or for people who turned it off or ask browsers not to be tracked ---------- */
+const COUNTED = /^(speakstill\.vercel\.app|(www\.)?speakstill\.org)$/.test(location.hostname);
+$('countBox').hidden = !COUNTED;
+if (COUNTED && load('count', true) && !navigator.globalPrivacyControl && navigator.doNotTrack !== '1') {
+  window.va = (...a) => (window.vaq = window.vaq || []).push(a);
+  /* The address goes without anything after the "?", and says only if the app was opened by its icon */
+  window.va('beforeSend', e => load('count', true) ? {...e, url: location.origin + (isInstalled() ? '/installed' : '/')} : null);
+  document.head.append(make('script', {src: '/_vercel/insights/script.js', defer: true}));
+}
+
 /* ---------- Contact. The address is put together here so that robots that copy addresses from pages do not find it ---------- */
 const MAIL = ['arthursmello+speakstill', 'gmail.com'].join('@');
 $('mail').href = 'mailto:' + MAIL + '?subject=SpeakStill'; $('mailText').textContent = MAIL;
@@ -925,7 +936,7 @@ function renderAll() {
   drawPhrases(); drawRecent(); fitField(); drawInstall(); $('useKey').hidden = $('replace').hidden = true;
 }
 for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme', ''], ['model', 'eleven_flash_v2_5']]) $(id).value = load(id, d);
-$('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true);
+$('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true); $('count').checked = load('count', true);
 $('text').value = load('draft', '');
 renderAll(); openTab('phrases');
 openDatabase().then(tidy).catch(() => {});
