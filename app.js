@@ -713,7 +713,7 @@ $('exportCopy').onclick = async () => {
     const data = {app: 'speakstill', version: 1, phrases, tags, recordings: recs, settings: Object.fromEntries(['rate', 'theme', 'size'].map(k => [k, load(k, null)]))};
     await downloadFile(new File([JSON.stringify(data)], 'speakstill-' + new Date().toLocaleDateString('sv') + '.json', {type: 'application/json'}));
     $('copyStatus').textContent = t('copySaved', {n: phrases.length, r: recs.length});
-  } catch (e) { $('copyStatus').textContent = t('copyFailed') }
+  } catch (e) { console.error('backup', e); $('copyStatus').textContent = t('copyFailed') }
 };
 /* Copies from "Minha voz", the Portuguese app that came before SpeakStill, are accepted too */
 function fromMinhaVoz(d) {

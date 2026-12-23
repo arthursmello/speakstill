@@ -155,6 +155,17 @@ public class MainActivity extends Activity {
             startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType(type).putExtra(Intent.EXTRA_TITLE, f.getName()), SAVE);
             return;
         }
+        /* Outside the main thread, and more than once: the phone's file service can be busy or restarting */
+        new Thread(() -> {
+            for (int i = 0; i < 4; i++) {
+                if (i > 0) SystemClock.sleep(700L * i);
+                if (writeDownload(f, type)) { tell("saved", ""); return; }
+            }
+            tell("saveFailed", "");
+        }).start();
+    }
+
+    private boolean writeDownload(File f, String type) {
         ContentValues c = new ContentValues();
         c.put(MediaStore.MediaColumns.DISPLAY_NAME, f.getName());
         c.put(MediaStore.MediaColumns.MIME_TYPE, type);
@@ -162,11 +173,13 @@ public class MainActivity extends Activity {
         Uri uri = null;
         try {
             uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c);
+            if (uri == null) throw new IOException("no address for the file");
             try (OutputStream o = getContentResolver().openOutputStream(uri)) { copy(f, o); }
-            tell("saved", "");
+            return true;
         } catch (Exception e) {
-            if (uri != null) getContentResolver().delete(uri, null, null);
-            tell("saveFailed", "");
+            android.util.Log.e("SpeakStill", "save " + f.getName() + " " + f.length(), e);
+            try { if (uri != null) getContentResolver().delete(uri, null, null); } catch (RuntimeException ignored) {}
+            return false;
         }
     }
 
