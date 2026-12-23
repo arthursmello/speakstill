@@ -907,7 +907,7 @@ if (COUNTED && load('count', true) && !navigator.globalPrivacyControl && navigat
 }
 
 /* ---------- Contact. The address is put together here so that robots that copy addresses from pages do not find it ---------- */
-const MAIL = ['arthursmello+speakstill', 'gmail.com'].join('@');
+const MAIL = ['support.speakstill', 'gmail.com'].join('@');
 $('mail').href = 'mailto:' + MAIL + '?subject=SpeakStill'; $('mailText').textContent = MAIL;
 
 /* ---------- Erase everything ---------- */
