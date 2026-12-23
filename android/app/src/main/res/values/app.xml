@@ -1,5 +1,5 @@
 <resources>
     <color name="brand">#00696F</color>
     <color name="background">#F3F6F7</color>
-    <style name="App" parent="android:Theme.Material.Light.NoActionBar"><item name="android:windowBackground">@color/background</item></style>
+    <style name="App" parent="android:Theme.Material.Light.NoActionBar"><item name="android:windowBackground">@color/background</item><item name="android:statusBarColor">@android:color/transparent</item><item name="android:navigationBarColor">@android:color/transparent</item></style>
 </resources>

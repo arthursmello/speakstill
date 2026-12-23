@@ -52,6 +52,7 @@ h2{font-size:1.1rem}
 
 /* Tabs */
 nav{position:fixed;left:0;right:0;bottom:0;z-index:6;background:var(--card);border-top:2px solid var(--line);display:grid;grid-template-columns:repeat(3,1fr);padding-bottom:env(safe-area-inset-bottom)}
+:root.keyboard nav{display:none} /* Android app: more room for the phrases while typing */
 nav button{border:0;border-radius:0;background:none;min-height:66px;border-top:5px solid transparent;color:var(--mut);font-size:min(1rem,5vw)}
 nav button[aria-current="page"]{color:var(--ac);border-top-color:var(--ac)}
 main{max-width:680px;margin:0 auto;padding:12px;display:flex;flex-direction:column}

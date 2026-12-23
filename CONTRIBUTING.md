@@ -33,6 +33,8 @@ Then open <http://localhost:8000>.
 | `i18n.js` | all the texts |
 | `style.css` | the look |
 | `sw.js` | offline use |
+| `native.js` | connects the same pages to the Android app |
+| `android/` | the Android app |
 
 Before opening a pull request:
 

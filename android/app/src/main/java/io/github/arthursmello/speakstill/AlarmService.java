@@ -30,7 +30,7 @@ public class AlarmService extends Service {
 
     private void showNotification(String title, String stop) {
         NotificationManager m = getSystemService(NotificationManager.class);
-        NotificationChannel c = new NotificationChannel("call", title, NotificationManager.IMPORTANCE_HIGH);
+        NotificationChannel c = new NotificationChannel("call", title, NotificationManager.IMPORTANCE_DEFAULT); // higher would cover the stop button of the app
         c.setSound(null, null);
         c.enableVibration(false);
         c.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);

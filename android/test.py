@@ -44,7 +44,7 @@ try:
     before = sh('cmd media_session volume --stream 4 --get'); js("$('call').click()"); time.sleep(3); ok('alarm rings', alarm() and js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('alarm volume', 'is 7' in vol, vol.strip()[-60:]); shot('4-call')
     sh('input keyevent SLEEP'); time.sleep(8); ok('rings with screen off', alarm()); sh('input keyevent WAKEUP'); sh('wm dismiss-keyguard'); time.sleep(1)
     sh('input keyevent HOME'); time.sleep(3); ok('rings in background', alarm()); sh('cmd statusbar expand-notifications'); time.sleep(2); shot('5-notification'); sh('cmd statusbar collapse')
-    start(); time.sleep(2); js("$('call').click()"); time.sleep(2); ok('alarm stops', not alarm() and not js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('volume comes back', 'is 1' in vol, vol.strip()[-60:])
+    start(); time.sleep(2); js("$('call').click()"); time.sleep(2); ok('alarm stops', not alarm() and not js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('volume comes back', vol.strip()[-30:] == before.strip()[-30:], vol.strip()[-60:])
     js("$('call').click()"); time.sleep(2); sh(f'am startservice -n {PKG}/io.github.arthursmello.speakstill.AlarmService -a stop'); subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); sh(f'am startservice -n {PKG}/io.github.arthursmello.speakstill.AlarmService -a stop'); time.sleep(2)
     ws = connect(); ok('stop from notification', js('ringing === null') and not alarm(), js("$('call').textContent"))
     js("openTab('settings')"); time.sleep(1); shot('6-settings'); sh('input keyevent BACK'); time.sleep(1); ok('back button', js("!$('tab-phrases').hidden"))

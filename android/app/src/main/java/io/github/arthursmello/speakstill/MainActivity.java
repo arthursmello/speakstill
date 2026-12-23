@@ -28,6 +28,7 @@ public class MainActivity extends Activity {
     private Speech speech;
     private ValueCallback<Uri[]> picking;
     private File saving;
+    private boolean keyboard = false;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -40,6 +41,8 @@ public class MainActivity extends Activity {
         ViewCompat.setOnApplyWindowInsetsListener(root, (v, all) -> {
             Insets i = all.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout() | WindowInsetsCompat.Type.ime());
             v.setPadding(i.left, i.top, i.right, i.bottom);
+            boolean typing = all.isVisible(WindowInsetsCompat.Type.ime());
+            if (typing != keyboard) { keyboard = typing; tell("keyboard", typing ? "1" : ""); }
             return WindowInsetsCompat.CONSUMED;
         });
 
