@@ -60,5 +60,5 @@ try:
 except Exception as e: ok('test run', False, repr(e)); shot('error')
 open(OUT + '/logcat.txt', 'w').write(subprocess.run('adb logcat -d | grep -iE "speakstill|chromium|AndroidRuntime|TextToSpeech" | tail -200', shell=True, capture_output=True, text=True).stdout)
 say('failed:', bad)
-if bad: print('::error::Failed on the emulator: ' + ', '.join(bad) + '%0A' + open(OUT + '/logcat.txt').read()[-3000:].replace('\n', '%0A'))
+if bad: print('::error::Failed on the emulator: ' + ', '.join(bad) + '%0A' + subprocess.run('adb logcat -d | grep -E "FATAL EXCEPTION|AndroidRuntime: |E SpeakStill|DeadObject" | grep -A14 -E "FATAL|SpeakStill|DeadObj" | cut -c32-230 | head -45', shell=True, capture_output=True, text=True).stdout[-3800:].replace('\n', '%0A'))
 sys.exit(bool(bad))
