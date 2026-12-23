@@ -1,0 +1,23 @@
+name: "💡 Idea · Sugestão"
+description: "Suggest an improvement · Sugerir uma melhoria"
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **Everything here is public.** Do not send health information, recordings, API keys or your SpeakStill backup file.
+        ⚠️ **Tudo aqui é público.** Não envie dados de saúde, gravações, chaves nem o arquivo da sua cópia do SpeakStill.
+
+        English, português, español, 中文.
+  - type: textarea
+    id: need
+    attributes: { label: "What is difficult today? · O que é difícil hoje?" }
+    validations: { required: true }
+  - type: textarea
+    id: idea
+    attributes: { label: "What would help? · O que ajudaria?" }
+  - type: dropdown
+    id: who
+    attributes:
+      label: "Who are you? · Quem é você?"
+      options: ["I use it to speak · Uso para falar", "Family or caregiver · Família ou cuidador", "Speech therapist or health professional · Fonoaudiólogo ou profissional de saúde", "Developer · Desenvolvedor", "Other · Outro"]

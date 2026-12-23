@@ -36,6 +36,8 @@ Then open <http://localhost:8000>.
 | `native.js` | connects the same pages to the Android app |
 | `android/` | the Android app |
 
+To run the tests: `pip install -r tests/requirements.txt`, `python3 -m playwright install chromium` and `python3 tests/web.py`. They also run by themselves in every pull request, together with a check that points out sensitive changes.
+
 Before opening a pull request:
 
 - Keep large buttons, strong contrast and use without precise touch.

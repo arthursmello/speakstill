@@ -1,0 +1,32 @@
+name: Web app
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  web:
+    name: Web tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false }
+      - run: |
+          pip install -q --require-hashes --only-binary :all: -r tests/requirements.txt
+      - run: python3 -m playwright install --with-deps chromium
+      - run: python3 tests/web.py
+  # Fails on purpose when a contribution touches something sensitive, so nobody accepts it without looking
+  care:
+    name: Needs special care?
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env: { BASE: '${{ github.event.pull_request.base.sha }}' }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { persist-credentials: false, fetch-depth: 0 }
+      # The rules come from the version in use, so a contribution cannot change them
+      - run: |
+          git show "$BASE:tests/rules.py" > "$RUNNER_TEMP/rules.py" && python3 "$RUNNER_TEMP/rules.py" "$BASE"

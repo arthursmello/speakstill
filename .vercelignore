@@ -1,6 +1,7 @@
 # Only the app goes to the site
 android
 docs
+tests
 .github
 .nojekyll
 *.md
