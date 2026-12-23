@@ -618,7 +618,7 @@ function openTab(n) {
   for (const b of all('nav button')) b.dataset.tab === n ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current');
   if (n !== 'phrases' && !$('editor').hidden) setEditing(false);
   if (n === 'phrases') { page = 0; drawPhrases() } if (n === 'history') drawRecent();
-  fitTop(); fitField(); notify(''); scrollTo(0, 0);
+  drawStop(); fitTop(); fitField(); notify(''); scrollTo(0, 0);
 }
 let afterUnlock = null, holdTimer = 0;
 function withLock(fn) { if (!load('lock', false)) return fn(); afterUnlock = fn; $('unlock').showModal() }
@@ -905,6 +905,17 @@ if (COUNTED && load('count', true) && !navigator.globalPrivacyControl && navigat
   window.va('beforeSend', e => load('count', true) ? {...e, url: location.origin + (isInstalled() ? '/installed' : '/')} : null);
   document.head.append(make('script', {src: '/_vercel/insights/script.js', defer: true}));
 }
+
+/* ---------- In Settings, Stop shows only while something is playing or being prepared, and a little longer, because some phones
+   say too early that the voice ended. While the call rings, the call button itself stops it: if Stop appeared under the finger, a second
+   tap by tremor would silence the call ---------- */
+let soundUntil = 0;
+function drawStop() {
+  if ($('tab-settings').hidden) { soundUntil = 0; return }
+  if (now.phase || preparing || !player.paused || canSpeak && (speechSynthesis.speaking || speechSynthesis.pending)) soundUntil = Date.now() + 2500;
+  $('top').classList.toggle('quiet', Date.now() >= soundUntil);
+}
+setInterval(drawStop, 300);
 
 /* ---------- Contact. The address is put together here so that robots that copy addresses from pages do not find it ---------- */
 const MAIL = ['support.speakstill', 'gmail.com'].join('@');
