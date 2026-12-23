@@ -25,10 +25,16 @@ def js(code):
         if r.get('id') == n:
             r = r['result']; return 'EXCEPTION ' + str(r['exceptionDetails'].get('exception', {}).get('description')) if 'exceptionDetails' in r else r['result'].get('value')
 start = lambda: sh(f'am start -W -n {PKG}/io.github.arthursmello.speakstill.MainActivity')
+def front():
+    """In the background Android limits the app, and the results would not mean anything"""
+    for _ in range(15):
+        if PKG in sh('dumpsys activity activities | grep topResumedActivity'): return
+        start(); time.sleep(2)
+    raise Exception('the app is not in front')
 alarm = lambda: 'usage=USAGE_ALARM' in sh("dumpsys audio | grep 'state:started'")
 try:
-    subprocess.run(['adb', 'install', '-r', OUT + '/speakstill-test.apk'], check=True); subprocess.run(['adb', 'logcat', '-c']); start(); ws = connect(); time.sleep(4)
-    shot('1-first'); sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS'); sh('input keyevent BACK'); time.sleep(1); start(); time.sleep(2); shot('2-home')
+    subprocess.run(['adb', 'install', '-r', OUT + '/speakstill-test.apk'], check=True); sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS'); subprocess.run(['adb', 'logcat', '-c']); start(); ws = connect(); time.sleep(4)
+    front(); shot('2-home')
     ok('app loaded', js("!!window.nativeApp && document.querySelectorAll('.phrase').length") == 15); ok('webview', True, js('navigator.userAgent'))
     for _ in range(20):
         v = js('speechSynthesis.getVoices().length')
@@ -44,7 +50,7 @@ try:
         time.sleep(1); top = sh('dumpsys activity activities | grep -i resumed')
         if 'hooser' in top or 'esolver' in top: break
     time.sleep(2); ok('share screen', 'hooser' in top or 'esolver' in top, top + str(js("$('sendStatus').textContent"))); shot('3-share')
-    sh('input keyevent BACK'); time.sleep(2); start(); time.sleep(1); js("document.querySelector('dialog[open]')?.close()")
+    sh('input keyevent BACK'); time.sleep(3); front(); js("document.querySelector('dialog[open]')?.close()")
     for i in range(5):
         js("$('copyStatus').textContent='';$('exportCopy').click()")
         for _ in range(12):
@@ -56,7 +62,7 @@ try:
     before = sh('cmd media_session volume --stream 4 --get'); js("$('call').click()"); time.sleep(3); ok('alarm rings', alarm() and js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('alarm volume', 'is 7' in vol, vol.strip()[-60:]); shot('4-call')
     sh('input keyevent SLEEP'); time.sleep(8); ok('rings with screen off', alarm()); sh('input keyevent WAKEUP'); sh('wm dismiss-keyguard'); time.sleep(1)
     sh('input keyevent HOME'); time.sleep(3); ok('rings in background', alarm()); sh('cmd statusbar expand-notifications'); time.sleep(2); shot('5-notification'); sh('cmd statusbar collapse')
-    start(); time.sleep(2); js("$('call').click()"); time.sleep(2); ok('alarm stops', not alarm() and not js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('volume comes back', vol.strip()[-30:] == before.strip()[-30:], vol.strip()[-60:])
+    front(); time.sleep(1); js("$('call').click()"); time.sleep(2); ok('alarm stops', not alarm() and not js('SpeakStillAndroid.ringing()')); vol = sh('cmd media_session volume --stream 4 --get'); ok('volume comes back', vol.strip()[-30:] == before.strip()[-30:], vol.strip()[-60:])
     js("$('call').click()"); time.sleep(2); sh(f'am startservice -n {PKG}/io.github.arthursmello.speakstill.AlarmService -a stop'); subprocess.run(['adb', 'root'], capture_output=True); time.sleep(4); sh(f'am startservice -n {PKG}/io.github.arthursmello.speakstill.AlarmService -a stop'); time.sleep(2)
     ws = connect(); ok('stop from notification', js('ringing === null') and not alarm(), js("$('call').textContent"))
     js("openTab('settings')"); time.sleep(1); shot('6-settings'); sh('input keyevent BACK'); time.sleep(1); ok('back button', js("!$('tab-phrases').hidden"))
