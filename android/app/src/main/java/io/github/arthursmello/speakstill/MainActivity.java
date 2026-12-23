@@ -134,9 +134,10 @@ public class MainActivity extends Activity {
         catch (ActivityNotFoundException e) { picking = null; return false; }
     }
 
-    /* The address comes from another app. It must not point to the private files of this one */
+    /* The address comes from another app. It must not point to the private files of this one.
+       "contains", because Android also accepts a user number before the name, as in 0@name */
     private boolean isFromOutside(Uri uri) {
-        return uri != null && "content".equals(uri.getScheme()) && uri.getAuthority() != null && !uri.getAuthority().startsWith(getPackageName());
+        return uri != null && "content".equals(uri.getScheme()) && uri.getAuthority() != null && !uri.getAuthority().contains(getPackageName());
     }
 
     @Override protected void onActivityResult(int code, int result, Intent data) {
