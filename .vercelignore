@@ -1,0 +1,7 @@
+# Only the app goes to the site
+android
+docs
+.github
+.nojekyll
+*.md
+speakstill-auditoria.txt
