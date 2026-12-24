@@ -208,24 +208,33 @@ async function play(blob, text, mine) {
 }
 /* iPhone allows sound only if it starts inside the tap */
 function unlockAudio() { if (unlocked) return; player.src = SILENCE; player.play().then(() => { unlocked = true }).catch(() => {}) }
+/* The same goes for the phone voice, and there the refusal has no error: only silence. When ElevenLabs fails, seconds after the tap,
+   it would be too late to ask. So the first tap already asks, with nothing to say */
+let voiceUnlocked = false;
+function unlockVoice() {
+  if (voiceUnlocked || !canSpeak || !isApple) return; voiceUnlocked = true;
+  const u = new SpeechSynthesisUtterance(' '); u.volume = 0; speechSynthesis.speak(u); speechSynthesis.cancel();
+}
 function hush() {
   turn++; if (request) { request.abort(); request = null }
   player.onended = null; player.pause(); utterances = [];
   if (canSpeak) speechSynthesis.cancel();
   setPhase('');
 }
-/* Long texts freeze the Chrome voice, so they are spoken in pieces */
+/* Long texts freeze the Chrome voice, so they are spoken in pieces. No lookbehind here: iPhones before iOS 16.4 would refuse the whole file */
 function pieces(text) {
   const out = []; let cur = '';
   const units = (text.match(/[^.!?;。！？；\n]+[.!?;。！？；\n]*|[.!?;。！？；\n]+/g) || [text])
-    .flatMap(s => s.length > 180 ? s.split(/(?<=[, ，、])/) : [s]).flatMap(s => s.length > 180 ? s.match(/[\s\S]{1,180}/g) : [s]);
+    .flatMap(s => s.length > 180 ? s.match(/[^, ，、]*[, ，、]|[^, ，、]+$/g) : [s]).flatMap(s => s.length > 180 ? s.match(/[\s\S]{1,180}/g) : [s]);
   for (const u of units) { if ((cur + u).length > 180 && cur.trim()) { out.push(cur); cur = '' } cur += u }
   if (cur.trim()) out.push(cur); return out;
 }
+/* Apple devices also list joke voices and very robotic ones. They go to the end, because the first of the list speaks until someone chooses */
+const oddVoice = v => /eloquence/i.test(v.voiceURI) || /^(Albert|Bad News|Bahh|Bells|Boing|Bubbles|Cellos|Eddy|Flo|Fred|Good News|Grandma|Grandpa|Jacques|Jester|Junior|Kathy|Organ|Ralph|Reed|Rocko|Sandy|Shelley|Superstar|Trinoids|Whisper|Wobble|Zarvox)\b/.test(v.name);
 function deviceVoices() {
   const re = lang === 'zh' ? /^(zh|cmn)\b/i : new RegExp('^' + lang + '\\b', 'i'), code = v => v.lang.replace(/_/g, '-');
   const best = speechLang().toLowerCase();
-  return speechSynthesis.getVoices().filter(v => re.test(code(v))).sort((a, b) => (code(b).toLowerCase() === best) - (code(a).toLowerCase() === best));
+  return speechSynthesis.getVoices().filter(v => re.test(code(v))).sort((a, b) => oddVoice(a) - oddVoice(b) || (code(b).toLowerCase() === best) - (code(a).toLowerCase() === best));
 }
 function speakWithDevice(text, mine, wasBusy) {
   if (!canSpeak) { notify(t('noSpeech')); setPhase(''); return }
@@ -250,7 +259,7 @@ async function say(text, id) {
   const wasBusy = canSpeak && (speechSynthesis.speaking || speechSynthesis.pending);
   hush(); notify(''); const mine = turn, external = externalReady(), rec = phraseWithRecording(text, id);
   if (!external && !rec) return speakWithDevice(text, mine, wasBusy);
-  unlockAudio(); setPhase('loading', text);
+  unlockAudio(); unlockVoice(); setPhase('loading', text);
   for (const find of [rec && (() => getRecording(rec.id).then(r => r?.blob)), external && (() => getCached(cacheKey(text)))]) {
     if (!find) continue;
     const blob = await find().catch(() => null); if (mine !== turn) return;
@@ -414,12 +423,16 @@ async function openSend(text) {
   if (!$('sendDialog').open) $('sendDialog').showModal();
   try {
     const f = asFile(await findAudio(text), text); if (mine !== sendTurn) return;
-    sendFile = f; let can = false; try { can = !!navigator.canShare?.({files: [f]}) } catch (e) {}
-    $('share').hidden = !can; $('download').hidden = false;
+    sendFile = f; const can = canShare(f);
+    $('share').hidden = !can; $('download').hidden = can && noDownloads();
     $('sendStatus').textContent = t(can ? 'readyShare' : 'noShare');
   } catch (e) { if (mine === sendTurn) $('sendStatus').textContent = e.message }
 }
 function sent() { remember(sendText); if ($('text').value.trim() === sendText) emptyText() }
+const canShare = f => { try { return !!navigator.canShare?.({files: [f]}) } catch (e) { return false } };
+/* In the app installed on an iPhone, a download opens a screen without a way back, and the app has to be closed by force.
+   There, files go through the share sheet, which has "Save to Files" */
+const noDownloads = () => isApple && !window.nativeApp && isInstalled();
 function downloadFile(f) {
   if (window.nativeApp) return nativeApp.save(f);
   const u = URL.createObjectURL(f), a = make('a', {href: u, download: f.name});
@@ -430,7 +443,7 @@ $('closeSend').onclick = () => $('sendDialog').close();
 $('sendDialog').onclose = () => { sendTurn++ };
 $('share').onclick = async () => {
   try { await navigator.share({files: [sendFile]}); sent(); $('sendDialog').close() }
-  catch (e) { if (e.name !== 'AbortError') $('sendStatus').textContent = t('shareFailed') }
+  catch (e) { if (e.name !== 'AbortError') { $('download').hidden = false; $('sendStatus').textContent = t('shareFailed') } }
 };
 $('download').onclick = async () => {
   try { await downloadFile(sendFile); sent(); $('sendStatus').textContent = t('downloaded', {x: sendFile.name}) }
@@ -482,14 +495,19 @@ function drawPhrases() {
   const simple = load('simple', false);
   $('filters').parentElement.hidden = $('phrases').hidden = simple; $('simpleView').hidden = !simple; $('top').classList.toggle('simple', simple);
   if (simple) drawSimple();
-  drawOffer(); setPhase(now.phase, now.text); fitFilters();
+  drawOffer(); setPhase(now.phase, now.text); fitButtons();
 }
 /* Three columns when they fit; otherwise each tag takes the width it needs */
 function fitFilters() {
   const c = $('filters').parentElement; c.classList.add('three');
   if (c.scrollWidth > c.clientWidth || [...c.querySelectorAll('button')].some(b => b.scrollWidth > b.clientWidth + 1)) c.classList.remove('three');
 }
-addEventListener('resize', fitFilters);
+function fitButtons() {
+  fitFilters();
+  for (const b of all('.phrase')) b.classList.remove('tight');
+  for (const b of [...all('.phrase')].filter(b => b.scrollWidth > b.clientWidth)) b.classList.add('tight');
+}
+addEventListener('resize', fitButtons);
 function drawRecent() {
   $('clearHistory').disabled = !recent.length;
   $('recent').replaceChildren(...(recent.length ? recent.map(x => {
@@ -812,12 +830,22 @@ async function makeCopy(everything) {
 }
 $('exportCopy').onclick = async () => {
   $('exportCopy').disabled = true; /* two copies at the same time could damage each other */
+  $('keepCopy').hidden = true;
   try {
     const [file, r] = await makeCopy($('copyAll').checked);
+    if (noDownloads() && canShare(file)) return offerFile(file, {n: phrases.length, r});
     await downloadFile(file); $('copyStatus').textContent = t('copySaved', {n: phrases.length, r});
   } catch (e) { console.error('backup', e); $('copyStatus').textContent = t('copyFailed') }
-  $('exportCopy').disabled = false;
+  finally { $('exportCopy').disabled = false }
 };
+/* The share sheet opens only right after a tap, and a large copy takes longer than that to be made. So it has its own button */
+function offerFile(file, numbers) {
+  $('keepCopy').hidden = false; $('copyStatus').textContent = t('copyReady', {x: t('quoted', {x: t('keepCopy')})});
+  $('keepCopy').onclick = async () => {
+    try { await navigator.share({files: [file]}); $('keepCopy').hidden = true; $('copyStatus').textContent = t('copyKept', numbers) }
+    catch (e) { if (e.name !== 'AbortError') $('copyStatus').textContent = t('copyFailed') }
+  };
+}
 const fromDataUrl = s => { const head = /^data:([^,]{0,100});base64,/.exec(s); if (!head) throw new Error('audio'); return new Blob([Uint8Array.from(atob(s.slice(head[0].length)), c => c.charCodeAt(0))], {type: audioType(head[1])}) };
 const isText = s => typeof s === 'string' && !!s.trim();
 /* Nothing was changed since the first launch, so a full copy can take the place of the starter phrases */
@@ -981,7 +1009,7 @@ function renderAll() {
   translatePage(); $('lang').value = lang; hideUndo(); drawCall(); setPhase(now.phase, now.text);
   fillTagSelect($('newPhraseTag'), $('newPhraseTag').value || 'talk');
   drawSource(); drawDeviceVoices(); drawExternalVoices(); foldKey(false); setStatus(''); $('copyStatus').textContent = ''; drawRate();
-  drawPhrases(); drawRecent(); fitField(); drawInstall(); drawGuide(); $('useKey').hidden = $('replace').hidden = true;
+  drawPhrases(); drawRecent(); fitField(); drawInstall(); drawGuide(); $('useKey').hidden = $('replace').hidden = $('keepCopy').hidden = true;
 }
 for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme', ''], ['model', 'eleven_flash_v2_5']]) $(id).value = load(id, d);
 $('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true); $('count').checked = load('count', true);

@@ -54,6 +54,7 @@ Phrases, recordings and the ElevenLabs key stay on the device. What people write
 
 - It is not a medical device. **Do not use the call button as the only way to ask for help.**
 - The site cannot raise the phone's volume. The Android app can, for the call button only.
+- On an iPhone or iPad, it needs iOS 15.4 or newer.
 - It has been tested mostly in automated browsers. Reports from real phones are very welcome.
 - The Spanish and Chinese translations still need a review by native speakers.
 
