@@ -37,9 +37,12 @@ for f in ('theme.js', 'i18n.js', 'native.js', 'app.js', 'sw.js'):
     ok('older iPhones can read ' + f, not re.search(r'\(\?<[=!]', open(os.path.join(ROOT, f), encoding='utf8').read()))
 
 if sys.argv[1:] == ['webkit']:
-    with sync_playwright() as p:
-        browser = p.webkit.launch(); c = browser.new_context(**p.devices['iPhone 13'], locale='pt-BR'); g = c.new_page(); g.on('pageerror', lambda e: errors.append(str(e))); g.goto(URL); g.wait_for_timeout(1500)
-        ok('opens', g.locator('.phrase').count() == PHRASES and g.evaluate('lang') == 'pt'); ok('fits', g.evaluate('document.documentElement.scrollWidth<=innerWidth'))
+    with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
+        # With a folder of its own, because the private mode of Safari does not keep recordings
+        browser = p.webkit.launch_persistent_context(tmp, **{k: v for k, v in p.devices['iPhone 13'].items() if k != 'default_browser_type'}, locale='pt-BR'); g = browser.new_page(); g.on('pageerror', lambda e: errors.append(str(e))); g.goto(URL); g.wait_for_timeout(1500)
+        ok('opens', g.locator('.phrase').count() == PHRASES and g.evaluate('lang') == 'pt'); wide = "[innerWidth,document.documentElement.scrollWidth,...[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+.5||e.scrollWidth>e.clientWidth+1&&e.clientWidth).map(e=>e.tagName+'#'+e.id+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right)+' '+e.scrollWidth+'/'+e.clientWidth+' '+e.textContent.slice(0,30))]"
+        for w, h in [(320, 568), (375, 667), (390, 664), (430, 932), (820, 1180)]: g.set_viewport_size({'width': w, 'height': h}); g.wait_for_timeout(200); ok(f'fits {w}x{h}', g.evaluate('document.documentElement.scrollWidth<=innerWidth'), g.evaluate(wide))
+        g.set_viewport_size({'width': 390, 'height': 664})
         g.fill('#text', 'Bom dia'); g.tap('#speak'); g.wait_for_timeout(300); ok('keeps history', g.evaluate('recent[0]') == 'Bom dia')
         for tab in ('history', 'settings', 'phrases'): g.tap(f'nav [data-tab={tab}]'); ok('tab ' + tab, g.is_visible('#tab-' + tab))
         g.tap('#show'); ok('shows in full screen', g.is_visible('#stage')); g.tap('#closeBig')
