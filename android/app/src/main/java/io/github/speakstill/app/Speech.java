@@ -1,4 +1,4 @@
-package io.github.arthursmello.speakstill;
+package io.github.speakstill.app;
 
 import android.content.Context;
 import android.os.*;

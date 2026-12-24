@@ -5,10 +5,10 @@ def run = (System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int
 def signed = System.getenv('KEYSTORE_FILE')
 
 android {
-    namespace 'io.github.arthursmello.speakstill'
+    namespace 'io.github.speakstill.app'
     compileSdk 36
     defaultConfig {
-        applicationId 'io.github.arthursmello.speakstill'
+        applicationId 'io.github.speakstill.app'
         minSdk 26
         targetSdk 36
         versionCode run
