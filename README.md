@@ -4,7 +4,7 @@
 
 Made for people living with ALS/MND, stroke, aphasia, throat surgery or any other cause of speech loss. This kind of app is known as AAC (augmentative and alternative communication).
 
-### ▶ [Open the app](https://arthursmello.github.io/speakstill/)
+### ▶ [Open the app](https://speakstill.vercel.app/)
 
 No account, no ads, no cost.
 
@@ -34,7 +34,7 @@ No account, no ads, no cost.
 
 ## Install on the phone
 
-1. Open the [app](https://arthursmello.github.io/speakstill/) in Chrome (Android) or Safari (iPhone).
+1. Open the [app](https://speakstill.vercel.app/) in Chrome (Android) or Safari (iPhone).
 2. Open **Settings** and follow **Use as an app**, or choose **Add to Home screen** in the browser menu.
 3. Always open it by that icon, and save a backup in **Settings** after customizing.
 
@@ -42,7 +42,7 @@ No account, no ads, no cost.
 
 The site already works as an app. The Android version adds what a site cannot do: the call button rings at full alarm volume, even in silent mode and with the screen off, and the phone's own voice can be sent as an audio file.
 
-**[Download the test app (APK)](https://github.com/arthursmello/speakstill/releases/download/android-test/speakstill-test.apk)**
+**[Download the test app (APK)](https://github.com/speakstill/speakstill/releases/download/android-test/speakstill-test.apk)**
 
 It is for testing only. It keeps its own data, so save a backup on the site and restore it in the app. Android warns that it does not come from the store. See [android/README.md](android/README.md).
 
@@ -69,12 +69,12 @@ Translations, tests on real phones and ideas from people who use AAC matter as m
 
 ### Português
 
-Aplicativo gratuito que fala por quem não consegue falar. Digite ou toque em uma frase, e o celular diz em voz alta. Sem conta, sem anúncios e sem custo. [Abrir o app](https://arthursmello.github.io/speakstill/)
+Aplicativo gratuito que fala por quem não consegue falar. Digite ou toque em uma frase, e o celular diz em voz alta. Sem conta, sem anúncios e sem custo. [Abrir o app](https://speakstill.vercel.app/)
 
 ### Español
 
-Aplicación gratuita que habla por quien no puede hablar. Escribe o toca una frase y el teléfono la dice en voz alta. Sin cuenta, sin anuncios y sin coste. [Abrir la app](https://arthursmello.github.io/speakstill/)
+Aplicación gratuita que habla por quien no puede hablar. Escribe o toca una frase y el teléfono la dice en voz alta. Sin cuenta, sin anuncios y sin coste. [Abrir la app](https://speakstill.vercel.app/)
 
 ### 中文
 
-为无法说话的人制作的免费应用。输入文字或点击短语，手机就会大声说出来。无需账户，没有广告，完全免费。[打开应用](https://arthursmello.github.io/speakstill/)
+为无法说话的人制作的免费应用。输入文字或点击短语，手机就会大声说出来。无需账户，没有广告，完全免费。[打开应用](https://speakstill.vercel.app/)

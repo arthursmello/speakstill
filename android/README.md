@@ -9,7 +9,7 @@ The app shows the same files as the website, copied during the build, and `nativ
 | `AlarmService.java` | the call button |
 | `test.py` | the test that runs on an emulator |
 
-Every push to `main` builds the app on GitHub, tests it on an emulator and updates the [test version](https://github.com/arthursmello/speakstill/releases/tag/android-test).
+Every push to `main` builds the app on GitHub, tests it on an emulator and updates the [test version](https://github.com/speakstill/speakstill/releases/tag/android-test).
 
 ## Build on your computer
 
