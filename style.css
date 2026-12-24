@@ -12,7 +12,7 @@ html{font-size:18px}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:1rem/1.35 system-ui,sans-serif;padding-bottom:calc(84px + env(safe-area-inset-bottom))}
 button,input,textarea,select{font:inherit;color:inherit;touch-action:manipulation}
-button{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:8px 12px;min-height:52px;cursor:pointer;font-weight:600;overflow-wrap:anywhere}
+button{background:var(--card);border:2px solid var(--line);border-radius:14px;padding:8px 12px;min-height:52px;cursor:pointer;font-weight:600;overflow-wrap:anywhere;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none} /* a slow finger must not select the text of a button */
 button:disabled{opacity:.4;cursor:default}
 :is(button,input,textarea,select):focus-visible{outline:4px solid var(--ac);outline-offset:2px}
 textarea,select,input:is([type=text],[type=password]){width:100%;background:var(--card);border:2px solid var(--line);border-radius:14px;padding:12px;min-height:52px}
