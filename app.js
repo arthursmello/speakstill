@@ -495,14 +495,19 @@ function drawPhrases() {
   const simple = load('simple', false);
   $('filters').parentElement.hidden = $('phrases').hidden = simple; $('simpleView').hidden = !simple; $('top').classList.toggle('simple', simple);
   if (simple) drawSimple();
-  drawOffer(); setPhase(now.phase, now.text); fitFilters();
+  drawOffer(); setPhase(now.phase, now.text); fitButtons();
 }
 /* Three columns when they fit; otherwise each tag takes the width it needs */
 function fitFilters() {
   const c = $('filters').parentElement; c.classList.add('three');
   if (c.scrollWidth > c.clientWidth || [...c.querySelectorAll('button')].some(b => b.scrollWidth > b.clientWidth + 1)) c.classList.remove('three');
 }
-addEventListener('resize', fitFilters);
+function fitButtons() {
+  fitFilters();
+  for (const b of all('.phrase')) b.classList.remove('tight');
+  for (const b of [...all('.phrase')].filter(b => b.scrollWidth > b.clientWidth)) b.classList.add('tight');
+}
+addEventListener('resize', fitButtons);
 function drawRecent() {
   $('clearHistory').disabled = !recent.length;
   $('recent').replaceChildren(...(recent.length ? recent.map(x => {

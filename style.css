@@ -90,8 +90,11 @@ details[open]>summary::before{content:'▾'}
 #edit{border-style:dashed;border-color:var(--mut);color:var(--mut)}
 .filters button[aria-pressed="true"]{background:var(--ac);border-color:var(--ac);color:var(--on)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(8rem,1fr));gap:9px}
-.phrase{hyphens:auto;hyphenate-limit-chars:7 3 3;overflow-wrap:break-word;min-height:78px;text-align:left;display:flex;align-items:center;gap:9px;border-left-width:8px;font-size:1.05rem}
+.phrase{-webkit-hyphens:auto;hyphens:auto;hyphenate-limit-chars:7 3 3;overflow-wrap:break-word;min-height:78px;text-align:left;display:flex;align-items:center;gap:9px;border-left-width:8px;font-size:1.05rem}
 .phrase span:first-child{font-size:1.45rem;flex:none}
+/* Where the phone cannot hyphenate, a long word would leave its button and make the screen wider */
+.phrase.tight{gap:5px;padding-left:7px;padding-right:5px;font-size:.92rem;overflow-wrap:anywhere}
+.phrase.tight span:first-child{font-size:1.2rem}
 [data-color="red"]{border-color:var(--red);background:var(--red-f)}
 [data-color="green"]{border-color:var(--green);background:var(--green-f)}
 [data-color="blue"]{border-color:var(--blue);background:var(--blue-f)}
@@ -158,7 +161,7 @@ dialog button{min-height:64px}
   :root:not([data-size]) .filters.three{display:flex}
   .filters button,:root[data-size] .filters button,.filters:not(.three) button{font-size:1rem;min-height:52px;padding:4px 18px}
   .grid{grid-template-columns:repeat(auto-fill,minmax(12rem,1fr));gap:12px}
-  .phrase{font-size:1.25rem;min-height:104px;gap:12px;hyphens:manual}
+  .phrase{font-size:1.25rem;min-height:104px;gap:12px;-webkit-hyphens:manual;hyphens:manual}
   .phrase span:first-child{font-size:2rem}
   .giant .phrase{font-size:1.8rem;min-height:clamp(110px,17vh,230px)}
   .giant .phrase span:first-child{font-size:2.8rem}
@@ -178,7 +181,7 @@ dialog button{min-height:64px}
   :root:not([data-size]) .filters.three{display:flex}
   .filters button{min-height:44px;padding:4px 12px}
   nav button{min-height:48px}
-  .phrase{hyphens:manual}
+  .phrase{-webkit-hyphens:manual;hyphens:manual}
   .grid{grid-template-columns:repeat(auto-fill,minmax(10rem,1fr))}
 }
 .topic{border-top:1px solid var(--line)}
