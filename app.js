@@ -49,8 +49,13 @@ const STARTER_ICONS = {choking: '😮‍💨', suction: '🩺', unwell: '🤢', 
 const starters = () => Object.entries(DEFAULT_PHRASES).flatMap(([tag, ks]) => ks.map(k => ({id: newId(), text: I18N[lang].phraseSet[k], tag, k})));
 let tags = load('tags', null);
 if (!Array.isArray(tags)) tags = DEFAULT_TAGS.map(([id, emoji, color]) => ({id, emoji, color, name: I18N[lang].tagSet[id], k: id}));
-let phrases = load('phrases', null);
+/* Ready-made phrases already offered on this device. Those that come in a later version are offered once. Up to version 16 there were only these */
+const allStarters = () => Object.values(DEFAULT_PHRASES).flat();
+const FIRST_STARTERS = ['help', 'pain', 'breath', 'yes', 'no', 'wait', 'thanks', 'please', 'bathroom', 'thirsty', 'position', 'cold', 'hot', 'rest', 'love'];
+let phrases = load('phrases', null), offered = load('offered', null);
+if (!Array.isArray(offered)) offered = Array.isArray(phrases) ? FIRST_STARTERS : allStarters();
 if (!Array.isArray(phrases)) phrases = starters();
+save('offered', offered);
 save('tags', tags); save('phrases', phrases);
 let trashed = loadList('trashed'), recent = loadList('recent'), filter = load('filter', '');
 const tagOf = id => tags.find(x => x.id === id);
@@ -477,7 +482,7 @@ function drawPhrases() {
   const simple = load('simple', false);
   $('filters').parentElement.hidden = $('phrases').hidden = simple; $('simpleView').hidden = !simple; $('top').classList.toggle('simple', simple);
   if (simple) drawSimple();
-  setPhase(now.phase, now.text); fitFilters();
+  drawOffer(); setPhase(now.phase, now.text); fitFilters();
 }
 /* Three columns when they fit; otherwise each tag takes the width it needs */
 function fitFilters() {
@@ -598,11 +603,19 @@ $('file').onchange = async () => {
 };
 /* Ready-made phrases that are not here yet. Nobody who already uses the app gets them without asking, because the others would change place */
 const missingStarters = () => starters().filter(x => ![...phrases, ...trashed].some(p => p.k === x.k || norm(p.text) === norm(x.text)));
-$('addReady').onclick = () => {
-  const added = missingStarters().map(x => ({...x, tag: tagOf(x.tag) ? x.tag : ''})), ids = new Set(added.map(x => x.id)); if (!added.length) return;
-  phrases.push(...added); savePhrases();
+const newStarters = () => missingStarters().filter(x => !offered.includes(x.k));
+/* The person never changed, moved or deleted a phrase */
+const neverEdited = () => !trashed.length && phrases.map(p => p.k + ' ' + p.tag + ' ' + p.text).join('|') === starters().filter(x => offered.includes(x.k)).map(x => x.k + ' ' + x.tag + ' ' + x.text).join('|');
+const closeOffer = () => { offered = [...new Set([...offered, ...allStarters()])]; save('offered', offered) };
+function drawOffer() { const n = newStarters().length; $('offer').hidden = !n || load('simple', false) || load('lock', false); $('offerText').textContent = t('offer', {n}) }
+$('offerYes').onclick = () => addStarters(newStarters());
+$('offerNo').onclick = () => { closeOffer(); drawOffer() };
+$('addReady').onclick = () => addStarters(missingStarters());
+function addStarters(list) {
+  const added = list.map(x => ({...x, tag: tagOf(x.tag) ? x.tag : ''})), ids = new Set(added.map(x => x.id)); if (!added.length) return;
+  closeOffer(); phrases.push(...added); savePhrases();
   offerUndo(t('undoReady', {n: added.length}), () => { phrases = phrases.filter(p => !ids.has(p.id)); savePhrases() });
-};
+}
 function addPhrase(text, tag) {
   text = text.trim(); if (!text) return false;
   if (phrases.some(p => norm(p.text) === norm(text))) { notify(t('exists')); return false }
@@ -770,7 +783,7 @@ $('rate').oninput = drawRate; $('rate').onchange = () => save('rate', $('rate').
 for (const id of ['size', 'theme']) $(id).onchange = () => {
   const v = $(id).value, d = document.documentElement.dataset; save(id, v); v ? d[id] = v : delete d[id]; fitField();
 };
-for (const id of ['simple', 'suggest', 'lock', 'count']) $(id).onchange = () => save(id, $(id).checked);
+for (const id of ['simple', 'suggest', 'lock', 'count']) $(id).onchange = () => { save(id, $(id).checked); drawOffer() };
 $('lang').replaceChildren(...Object.entries(I18N).map(([c, l]) => new Option(l.name, c)));
 $('lang').onchange = () => setLang($('lang').value);
 
@@ -974,6 +987,7 @@ for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme'
 $('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true); $('count').checked = load('count', true);
 $('text').value = load('draft', '');
 renderAll(); openTab('phrases');
+if (newStarters().length && neverEdited()) addStarters(newStarters());
 openDatabase().then(tidy).catch(() => {});
 try { navigator.storage?.persist?.().catch(() => {}) } catch (e) {}
 if (!window.nativeApp && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
