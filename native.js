@@ -19,7 +19,9 @@
   };
   define(window, 'SpeechSynthesisUtterance', Utterance);
   define(window, 'speechSynthesis', synth);
-  const readVoices = () => { voices = JSON.parse(A.voices()); synth.onvoiceschanged?.() };
+  /* A phone that is still starting can say that it has no voices. So the app asks again for half a minute */
+  let asks = 0;
+  const readVoices = () => { voices = JSON.parse(A.voices()); synth.onvoiceschanged?.(); if (!voices.length && asks++ < 20) setTimeout(readVoices, 1500) };
 
   /* The phone receives one file at a time. Two together would mix their pieces and damage a backup */
   let queue = Promise.resolve();
