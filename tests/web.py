@@ -40,8 +40,8 @@ if sys.argv[1:] == ['webkit']:
     with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
         # With a folder of its own, because the private mode of Safari does not keep recordings
         browser = p.webkit.launch_persistent_context(tmp, **{k: v for k, v in p.devices['iPhone 13'].items() if k != 'default_browser_type'}, locale='pt-BR'); g = browser.new_page(); g.on('pageerror', lambda e: errors.append(str(e))); g.goto(URL); g.wait_for_timeout(1500)
-        ok('opens', g.locator('.phrase').count() == PHRASES and g.evaluate('lang') == 'pt'); wide = "[innerWidth,document.documentElement.scrollWidth,...[...document.querySelectorAll('body *')].filter(e=>e.getBoundingClientRect().right>innerWidth+.5||e.scrollWidth>e.clientWidth+1&&e.clientWidth).map(e=>e.tagName+'#'+e.id+'.'+e.className+' '+Math.round(e.getBoundingClientRect().right)+' '+e.scrollWidth+'/'+e.clientWidth+' '+e.textContent.slice(0,30))]"
-        for w, h in [(320, 568), (375, 667), (390, 664), (430, 932), (820, 1180)]: g.set_viewport_size({'width': w, 'height': h}); g.wait_for_timeout(200); ok(f'fits {w}x{h}', g.evaluate('document.documentElement.scrollWidth<=innerWidth'), g.evaluate(wide))
+        ok('opens', g.locator('.phrase').count() == PHRASES and g.evaluate('lang') == 'pt')
+        for w, h in [(320, 568), (375, 667), (390, 664), (430, 932), (820, 1180)]: g.set_viewport_size({'width': w, 'height': h}); g.wait_for_timeout(200); ok(f'fits {w}x{h}', g.evaluate('document.documentElement.scrollWidth<=innerWidth'))
         g.set_viewport_size({'width': 390, 'height': 664})
         g.fill('#text', 'Bom dia'); g.tap('#speak'); g.wait_for_timeout(300); ok('keeps history', g.evaluate('recent[0]') == 'Bom dia')
         for tab in ('history', 'settings', 'phrases'): g.tap(f'nav [data-tab={tab}]'); ok('tab ' + tab, g.is_visible('#tab-' + tab))
@@ -94,6 +94,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     n.evaluate("openTab('settings')"); n.click('#exportCopy'); n.wait_for_timeout(500); ok('iPhone: the copy waits for a tap', n.is_visible('#keepCopy') and not n.evaluate('shared.length')); n.click('#keepCopy'); n.wait_for_timeout(200)
     ok('iPhone: the copy goes through the share sheet', n.evaluate("shared.length===1&&/^speakstill-.*json$/.test(shared[0])") and not n.is_visible('#keepCopy'))
     n.evaluate("putRecording('r','Hi',new Blob(['1'],{type:'audio/wav'})).then(()=>{phrases.push({id:'r',text:'Hi',tag:''});return readRecordings()}).then(()=>openSend('Hi'))"); n.wait_for_timeout(300); ok('iPhone: audio is only shared', n.is_visible('#share') and not n.is_visible('#download'))
+    n.evaluate("Object.defineProperty(navigator,'share',{value:async()=>{throw new Error('x')},configurable:true});0"); n.click('#share'); n.wait_for_timeout(100); ok('iPhone: if sharing fails, saving is offered', n.is_visible('#download'))
     n = new(); n.evaluate("window.a='One, two; three. '.repeat(40)+'x'.repeat(400)+'，好'.repeat(100);0"); ok('long texts lose nothing', n.evaluate("pieces(a).join('')===a&&pieces(a).every(x=>x.length<=180)"))
 
     c = browser.new_context(); o = c.new_page(); o.goto(URL); o.evaluate('navigator.serviceWorker.ready.then(()=>1)'); o.wait_for_timeout(700); server.shutdown(); server.server_close(); o.reload(); ok('works offline', o.locator('.phrase').count() == PHRASES)

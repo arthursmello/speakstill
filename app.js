@@ -443,7 +443,7 @@ $('closeSend').onclick = () => $('sendDialog').close();
 $('sendDialog').onclose = () => { sendTurn++ };
 $('share').onclick = async () => {
   try { await navigator.share({files: [sendFile]}); sent(); $('sendDialog').close() }
-  catch (e) { if (e.name !== 'AbortError') $('sendStatus').textContent = t('shareFailed') }
+  catch (e) { if (e.name !== 'AbortError') { $('download').hidden = false; $('sendStatus').textContent = t('shareFailed') } }
 };
 $('download').onclick = async () => {
   try { await downloadFile(sendFile); sent(); $('sendStatus').textContent = t('downloaded', {x: sendFile.name}) }
