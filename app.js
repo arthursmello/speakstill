@@ -39,18 +39,25 @@ function translatePage() {
 const COLORS = Object.keys(I18N.en.colorNames);
 const hint = s => HINTS.find(h => h[0].test(norm(s)));
 const DEFAULT_TAGS = [['urgent', '🚨', 'red'], ['answers', '💬', 'green'], ['needs', '💧', 'blue'], ['talk', '❤️', 'purple']];
-const DEFAULT_PHRASES = {urgent: ['help', 'pain', 'breath'], answers: ['yes', 'no', 'wait', 'thanks', 'please'], needs: ['bathroom', 'thirsty', 'position', 'cold', 'hot', 'rest'], talk: ['love']};
+const DEFAULT_PHRASES = {
+  urgent: ['help', 'pain', 'breath', 'choking', 'ambulance'],
+  answers: ['yes', 'no', 'wait', 'thanks', 'please', 'askYesNo', 'notThat', 'again', 'maybe', 'dontKnow'],
+  needs: ['bathroom', 'thirsty', 'position', 'cold', 'hot', 'rest', 'unwell', 'suction', 'hungry', 'medicine', 'pillow', 'itch', 'alone'],
+  talk: ['love', 'usesApp', 'morning', 'night', 'howAreYou', 'fine', 'stay'],
+};
+const STARTER_ICONS = {choking: '😮‍💨', suction: '🩺', unwell: '🤢', ambulance: '🚑', askYesNo: '🙋', notThat: '❌', again: '🔁', maybe: '🤷', dontKnow: '❓', hungry: '🍽️', medicine: '💊', pillow: '🛏️', itch: '🖐️', alone: '🚪', usesApp: '📱', morning: '☀️', night: '🌙', howAreYou: '👋', fine: '😊', stay: '🤝'};
+const starters = () => Object.entries(DEFAULT_PHRASES).flatMap(([tag, ks]) => ks.map(k => ({id: newId(), text: I18N[lang].phraseSet[k], tag, k})));
 let tags = load('tags', null);
 if (!Array.isArray(tags)) tags = DEFAULT_TAGS.map(([id, emoji, color]) => ({id, emoji, color, name: I18N[lang].tagSet[id], k: id}));
 let phrases = load('phrases', null);
-if (!Array.isArray(phrases)) phrases = Object.entries(DEFAULT_PHRASES).flatMap(([tag, ks]) => ks.map(k => ({id: newId(), text: I18N[lang].phraseSet[k], tag, k})));
+if (!Array.isArray(phrases)) phrases = starters();
 save('tags', tags); save('phrases', phrases);
 let trashed = loadList('trashed'), recent = loadList('recent'), filter = load('filter', '');
 const tagOf = id => tags.find(x => x.id === id);
 const tagLabel = x => (x.emoji + ' ' + x.name).trim();
 const guessTag = s => tagOf(hint(s)?.[2] || 'talk')?.id || '';
 const createPhrase = (text, tag) => ({id: newId(), text, tag: tag ?? guessTag(text)});
-const iconOf = p => hint(p.text)?.[1] || tagOf(p.tag)?.emoji || '💬';
+const iconOf = p => (p.k && p.text === I18N[lang].phraseSet[p.k] && STARTER_ICONS[p.k]) || hint(p.text)?.[1] || tagOf(p.tag)?.emoji || '💬';
 /* Order on screen: tags in the chosen order and, inside each one, its phrases */
 const inOrder = () => [...tags.flatMap(x => phrases.filter(p => p.tag === x.id)), ...phrases.filter(p => !tagOf(p.tag))];
 
@@ -542,6 +549,7 @@ function drawList() {
     d.dataset.color = x.color; d.ontoggle = () => { d.open ? openGroups.add(x.id) : openGroups.delete(x.id) }; return d;
   }));
   $('trash').hidden = !trashed.length;
+  const ready = missingStarters().length; $('readyBox').hidden = !ready; $('addReady').textContent = t('addReady', {n: ready});
   $('trashed').replaceChildren(...trashed.map(x => button('↩ ' + x.text, () => restore(x.id), t('bringBack', {x: x.text}))));
 }
 function phraseCard(p, i, siblings) {
@@ -587,6 +595,13 @@ $('file').onchange = async () => {
   if (f.size > AUDIO_MB * 1e6) { notify(t('tooBig', {n: AUDIO_MB})); return }
   try { await play(f, p.text, turn) } catch (e) { notify(t('badAudio')); return }
   try { await putRecording(p.id, p.text, f); await readRecordings(); drawList() } catch (e) { notify(t('noStore')) }
+};
+/* Ready-made phrases that are not here yet. Nobody who already uses the app gets them without asking, because the others would change place */
+const missingStarters = () => starters().filter(x => ![...phrases, ...trashed].some(p => p.k === x.k || norm(p.text) === norm(x.text)));
+$('addReady').onclick = () => {
+  const added = missingStarters().map(x => ({...x, tag: tagOf(x.tag) ? x.tag : ''})), ids = new Set(added.map(x => x.id)); if (!added.length) return;
+  phrases.push(...added); savePhrases();
+  offerUndo(t('undoReady', {n: added.length}), () => { phrases = phrases.filter(p => !ids.has(p.id)); savePhrases() });
 };
 function addPhrase(text, tag) {
   text = text.trim(); if (!text) return false;
@@ -917,6 +932,15 @@ function drawStop() {
 }
 setInterval(drawStop, 300);
 
+/* ---------- Guide. Names in braces are the texts of the buttons, so the guide never differs from the screen ---------- */
+function drawGuide() {
+  $('guide').replaceChildren(...I18N[lang].guide.map(([title, steps]) => {
+    const d = make('details', {className: 'topic'}), list = make('ol');
+    list.append(...steps.split('|').map(x => make('li', {textContent: x.replace(/\{(\w+)\}/g, (m, k) => t('quoted', {x: t(k)}))})));
+    d.append(make('summary', {textContent: title}), list); return d;
+  }));
+}
+
 /* ---------- Contact. The address is put together here so that robots that copy addresses from pages do not find it ---------- */
 const MAIL = ['support.speakstill', 'gmail.com'].join('@');
 $('mail').href = 'mailto:' + MAIL + '?subject=SpeakStill'; $('mailText').textContent = MAIL;
@@ -944,7 +968,7 @@ function renderAll() {
   translatePage(); $('lang').value = lang; hideUndo(); drawCall(); setPhase(now.phase, now.text);
   fillTagSelect($('newPhraseTag'), $('newPhraseTag').value || 'talk');
   drawSource(); drawDeviceVoices(); drawExternalVoices(); foldKey(false); setStatus(''); $('copyStatus').textContent = ''; drawRate();
-  drawPhrases(); drawRecent(); fitField(); drawInstall(); $('useKey').hidden = $('replace').hidden = true;
+  drawPhrases(); drawRecent(); fitField(); drawInstall(); drawGuide(); $('useKey').hidden = $('replace').hidden = true;
 }
 for (const [id, d] of [['source', 'device'], ['rate', 1], ['size', ''], ['theme', ''], ['model', 'eleven_flash_v2_5']]) $(id).value = load(id, d);
 $('paid').checked = load('paid', false); $('lock').checked = load('lock', false); $('simple').checked = load('simple', false); $('suggest').checked = load('suggest', true); $('count').checked = load('count', true);

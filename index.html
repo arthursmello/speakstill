@@ -62,6 +62,10 @@
       <select id="newPhraseTag"></select>
       <button id="add" class="primary" data-t="addPhrase"></button>
     </div>
+    <div class="card" id="readyBox" hidden>
+      <p class="muted" data-t="readyHelp"></p>
+      <button id="addReady"></button>
+    </div>
     <h2 id="listTitle" data-t="savedPhrases"></h2>
     <div id="list" class="stack"></div>
     <div id="trash" class="card" hidden><h2 data-t="trash"></h2><div id="trashed" class="stack"></div><button id="emptyTrash" class="danger" data-t="emptyTrash"></button></div>
@@ -74,6 +78,7 @@
 </section>
 
 <section id="tab-settings" hidden>
+  <details class="card" id="guideBox"><summary data-t="guideTitle"></summary><div id="guide" class="stack"></div></details>
   <div class="card" id="installBox" hidden>
     <h2 data-t="installTitle"></h2>
     <p class="muted" data-t="installHelp"></p>
@@ -166,10 +171,10 @@
     <p data-t="contactHelp"></p>
     <a id="mail" class="button" data-t="contactMail"></a>
     <p class="muted" id="mailText"></p>
-    <a class="button" href="https://github.com/arthursmello/speakstill/issues/new/choose" target="_blank" rel="noopener" data-t="contactGithub"></a>
+    <a class="button" href="https://github.com/speakstill/speakstill/issues/new/choose" target="_blank" rel="noopener" data-t="contactGithub"></a>
     <p class="muted" data-t="contactCare"></p>
   </div>
-  <p class="muted about"><a href="https://github.com/arthursmello/speakstill" data-t="about"></a></p>
+  <p class="muted about"><a href="https://github.com/speakstill/speakstill" data-t="about"></a></p>
 </section>
 </main>
 

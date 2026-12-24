@@ -15,7 +15,7 @@ if csp(old('index.html')) != csp(new('index.html')) or old('vercel.json') != new
 if any(f.startswith('.github/workflows/') or f.endswith('requirements.txt') or f.startswith('tests/') for f in changed): bad.append('The automatic tests or the publishing changed')
 for l in added:
     if re.search(r'innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|<script[^>]+src=.?https?:|<iframe', l): bad.append('Code that can run text or load other sites: ' + l.strip()[:120])
-    elif re.search(r'https?://(?!api\.elevenlabs\.io|github\.com/arthursmello/speakstill)[\w.-]+', l): bad.append('New address: ' + l.strip()[:120])
+    elif re.search(r'https?://(?!api\.elevenlabs\.io|github\.com/speakstill/speakstill)[\w.-]+', l): bad.append('New address: ' + l.strip()[:120])
     elif re.search(r'\bsk_[A-Za-z0-9]{20,}', l): bad.append('This looks like a real key')
 for b in dict.fromkeys(bad): print('::error::' + b)
 print('Nothing needs special care' if not bad else 'Someone who maintains the project must look at these points before accepting'); sys.exit(bool(bad))

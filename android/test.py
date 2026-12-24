@@ -35,7 +35,7 @@ alarm = lambda: 'usage=USAGE_ALARM' in sh("dumpsys audio | grep 'state:started'"
 try:
     subprocess.run(['adb', 'install', '-r', OUT + '/speakstill-test.apk'], check=True); sh(f'pm grant {PKG} android.permission.POST_NOTIFICATIONS'); subprocess.run(['adb', 'logcat', '-c']); start(); ws = connect(); time.sleep(4)
     front(); shot('2-home')
-    ok('app loaded', js("!!window.nativeApp && document.querySelectorAll('.phrase').length") == 15); ok('webview', True, js('navigator.userAgent'))
+    ok('app loaded', js("!!window.nativeApp && document.querySelectorAll('.phrase').length") == 35); ok('webview', True, js('navigator.userAgent'))
     for _ in range(20):
         v = js('speechSynthesis.getVoices().length')
         if v: break
@@ -76,7 +76,7 @@ try:
     ok('rings after the sound fails', alarm() and seen and sh('pidof mediaserver').strip() != media, seen)
     js('window.before = 1'); pid = sh('pidof ' + PKG).strip(); ws.send(json.dumps({'id': 999, 'method': 'Page.crash'})); time.sleep(6)
     ok('rings after the page ends', sh('pidof ' + PKG).strip() == pid and alarm() and 'the page ended' in sh('logcat -d -s SpeakStill'), sh('logcat -d -s SpeakStill | grep "page ended"')); ws = connect(); time.sleep(2)
-    ok('page comes back ringing', js("!window.before && !!ringing && document.querySelectorAll('.phrase').length > 14")); js("$('call').click()"); time.sleep(2); ok('stops after that', not alarm())
+    ok('page comes back ringing', js("!window.before && !!ringing && document.querySelectorAll('.phrase').length > 34")); js("$('call').click()"); time.sleep(2); ok('stops after that', not alarm())
     r = js("fetch('https://api.elevenlabs.io/v1/voices',{headers:{'xi-api-key':'none'}}).then(r=>r.status,e=>String(e))"); ok('ElevenLabs reachable', r in (400, 401), r)
     js("$('theme').value='dark';$('theme').onchange()"); time.sleep(1); sh('input tap 400 200'); time.sleep(3); shot('7-dark-keyboard')
 except Exception as e: ok('test run', False, repr(e)); shot('error')

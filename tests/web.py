@@ -34,7 +34,7 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
 
     for l, code in [('en-US', 'en'), ('pt-BR', 'pt'), ('es-MX', 'es'), ('zh-CN', 'zh')]:
         g = new(l); missing = g.evaluate("[...document.querySelectorAll('[data-t]')].filter(e=>!e.textContent.trim()).map(e=>e.dataset.t).concat(Object.keys(I18N.en).filter(k=>!(k in I18N[lang])))")
-        ok('language ' + code, g.evaluate('lang') == code and g.locator('.phrase').count() == 15 and not missing, missing)
+        ok('language ' + code, g.evaluate('lang') == code and g.locator('.phrase').count() == 35 and not missing, missing)
     for w, h in [(320, 640), (360, 780), (800, 360), (820, 1180), (1440, 800)]:
         g = new(w=w, h=h); ok(f'fits {w}x{h}', g.evaluate("document.documentElement.scrollWidth<=innerWidth&&['speak','stop','call'].every(i=>{const r=document.getElementById(i).getBoundingClientRect();return r.height>=44&&r.right<=innerWidth})"))
 
@@ -53,6 +53,6 @@ with sync_playwright() as p, tempfile.TemporaryDirectory() as tmp:
     n = new(); n.set_input_files('#copyFile', full); n.wait_for_timeout(700); ok('copy restores phrases and history', n.evaluate("phrases.some(p=>p.text==='My own phrase')&&recent[0]==='Good morning'")); ok('key waits for a yes', n.evaluate("!load('apiKey','')&&!$('useKey').hidden"))
     n = new(); restore(n, {'phrases': [{'id': 'x', 'text': 'Help me'}], 'recordings': [{'id': 'x', 'text': 'Help me', 'audio': AUDIO}]}); ok('a copy does not change audio in silence', n.evaluate("!recordings.size&&!$('replace').hidden"))
 
-    c = browser.new_context(); o = c.new_page(); o.goto(URL); o.evaluate('navigator.serviceWorker.ready.then(()=>1)'); o.wait_for_timeout(700); server.shutdown(); server.server_close(); o.reload(); ok('works offline', o.locator('.phrase').count() == 15)
+    c = browser.new_context(); o = c.new_page(); o.goto(URL); o.evaluate('navigator.serviceWorker.ready.then(()=>1)'); o.wait_for_timeout(700); server.shutdown(); server.server_close(); o.reload(); ok('works offline', o.locator('.phrase').count() == 35)
     ok('talks only to itself and ElevenLabs', all(h.startswith('localhost') or h == 'api.elevenlabs.io' for h in contacted), contacted); ok('no errors', not errors, errors); browser.close()
 print('failed:', bad); sys.exit(bool(bad))
